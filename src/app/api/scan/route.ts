@@ -1,8 +1,11 @@
 // Reads photos of invoices and goods with Claude. The key stays on the server.
-// The site is open, so this route has its own passcode: without it anyone with
-// the link could spend the money of the key.
+// The site is open, so the number of scans is limited for everyone together.
+// SCAN_PASSCODE is optional and also asks for a passcode.
 import { createHash, timingSafeEqual } from "node:crypto";
+import { and, count, eq, gt, lt, sql } from "drizzle-orm";
 import { z } from "zod";
+import { getDb } from "@/lib/db/client";
+import { widgetItems } from "@/lib/db/schema";
 import { goodsRequest, goodsSchema, invoiceRequest, invoiceSchema } from "./prompts";
 
 export const maxDuration = 60;
@@ -12,6 +15,9 @@ const MODEL = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
 const MAX_IMAGES = 8;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_WRONG_PER_MINUTE = 10;
+const MAX_PER_MINUTE = 6;
+const MAX_PER_DAY = 100;
+const LOG = "gesh/scan-log"; // not in the registry, so the item routes cannot read or delete it
 
 const short = z.string().max(200);
 const contextSchema = z.discriminatedUnion("mode", [
@@ -32,17 +38,33 @@ function fail(status: number, error: string) {
 
 const hash = (value: string) => createHash("sha256").update(value).digest();
 
+// Saves the scan and returns false when there were too many.
+async function allowed() {
+  const db = getDb();
+  const [recent] = await db
+    .select({
+      day: count(),
+      minute: sql<number>`count(*) filter (where ${widgetItems.createdAt} > now() - interval '1 minute')`.mapWith(Number),
+    })
+    .from(widgetItems)
+    .where(and(eq(widgetItems.widget, LOG), gt(widgetItems.createdAt, sql`now() - interval '1 day'`)));
+  if (recent.minute >= MAX_PER_MINUTE || recent.day >= MAX_PER_DAY) return false;
+  await db.insert(widgetItems).values({ widget: LOG, data: {} });
+  await db.delete(widgetItems).where(and(eq(widgetItems.widget, LOG), lt(widgetItems.createdAt, sql`now() - interval '2 days'`)));
+  return true;
+}
+
 // Counted per server instance, which is enough to slow down guessing.
 let wrong: number[] = [];
 
 export function GET() {
-  return Response.json({ ready: Boolean(process.env.CLAUDE_API_KEY && process.env.SCAN_PASSCODE) });
+  return Response.json({ ready: Boolean(process.env.CLAUDE_API_KEY), passcode: Boolean(process.env.SCAN_PASSCODE) });
 }
 
 export async function POST(request: Request) {
   const key = process.env.CLAUDE_API_KEY;
   const passcode = process.env.SCAN_PASSCODE;
-  if (!key || !passcode) return fail(503, "Not set up");
+  if (!key) return fail(503, "Not set up");
 
   const now = Date.now();
   wrong = wrong.filter((time) => time > now - 60_000);
@@ -51,7 +73,7 @@ export async function POST(request: Request) {
   const form = await request.formData().catch(() => null);
   if (!form) return fail(400, "Invalid form");
   const given = form.get("passcode");
-  if (typeof given !== "string" || !timingSafeEqual(hash(given), hash(passcode))) {
+  if (passcode && (typeof given !== "string" || !timingSafeEqual(hash(given), hash(passcode)))) {
     wrong.push(now);
     return fail(401, "Wrong passcode");
   }
@@ -74,6 +96,8 @@ export async function POST(request: Request) {
     if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail(400, "Invalid image");
     images.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: bytes.toString("base64") } });
   }
+
+  if (!(await allowed())) return fail(429, "Too many scans");
 
   const { data } = context;
   const prompt = data.mode === "invoice" ? invoiceRequest(data.suppliers, data.products) : goodsRequest(data.lines, images.length);

@@ -3,21 +3,23 @@
 import { useState, type ChangeEvent } from "react";
 import { useText } from "@/lib/i18n";
 import { Icon } from "./icons";
-import { MAX_PHOTOS, readPasscode, ScanError, type Photo } from "./scan";
+import { MAX_PHOTOS, readPasscode, ScanError, useScanReady, type Photo } from "./scan";
 import { field, Labelled, primary, soft } from "./ui";
 
 // Photos for one scan. They stay in memory and are not saved anywhere.
 export function usePhotos() {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [passcode, setPasscode] = useState(readPasscode);
-  const [askPasscode, setAskPasscode] = useState(!passcode);
+  const needed = useScanReady() === "passcode";
+  const [rejected, setRejected] = useState(!passcode);
   return {
     photos,
     passcode,
     setPasscode,
-    askPasscode,
+    needed,
+    askPasscode: needed && rejected,
     // Called after a failed scan, so a changed passcode can be typed again.
-    failed: (error: unknown) => error instanceof ScanError && error.status === 401 && setAskPasscode(true),
+    failed: (error: unknown) => error instanceof ScanError && error.status === 401 && setRejected(true),
     add: (files: File[]) =>
       setPhotos((current) => [...current, ...files.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, MAX_PHOTOS)),
     remove: (photo: Photo) => {
@@ -41,7 +43,7 @@ export function PhotoButtons({
   onScan: () => void;
 }) {
   const { t } = useText();
-  const { photos, passcode, setPasscode, askPasscode, add, remove } = source;
+  const { photos, passcode, setPasscode, needed, askPasscode, add, remove } = source;
 
   function choose(event: ChangeEvent<HTMLInputElement>) {
     add([...(event.target.files ?? [])]);
@@ -93,7 +95,7 @@ export function PhotoButtons({
               <input type="password" autoComplete="off" value={passcode} onChange={(event) => setPasscode(event.target.value)} maxLength={100} className={field} />
             </Labelled>
           )}
-          <button type="button" className={primary} disabled={!passcode} onClick={onScan}>
+          <button type="button" className={primary} disabled={needed && !passcode} onClick={onScan}>
             {action}
           </button>
         </>

@@ -32,15 +32,15 @@ function savePasscode(passcode: string) {
   }
 }
 
-// undefined while checking. False when the key or the passcode is not in Vercel yet.
+// undefined while checking. "off" when the key is not in Vercel yet.
 export function useScanReady() {
-  const [ready, setReady] = useState<boolean>();
+  const [ready, setReady] = useState<"off" | "on" | "passcode">();
   useEffect(() => {
     let active = true;
     fetch(ROUTE)
       .then((response) => response.json())
-      .then((answer) => active && setReady(answer.ready === true))
-      .catch(() => active && setReady(false));
+      .then((answer) => active && setReady(!answer.ready ? "off" : answer.passcode ? "passcode" : "on"))
+      .catch(() => active && setReady("off"));
     return () => {
       active = false;
     };
@@ -59,7 +59,7 @@ export function scanProblem(error: unknown): Text {
   if (status === 401) return { bg: "Паролата не е вярна.", en: "Wrong passcode." };
   if (status === 415) return { bg: "Снимката не се отваря. Снимай пак.", en: "The photo does not open. Take it again." };
   if (status === 422) return { bg: "Не успях да прочета снимката. Снимай по-отблизо.", en: "The photo was not readable. Get closer." };
-  if (status === 429) return { bg: "Твърде много опити. Изчакай минута.", en: "Too many tries. Wait a minute." };
+  if (status === 429) return { bg: "Стигнат е лимитът за снимки. Изчакай минута. Ако не стане, опитай утре.", en: "The photo limit is reached. Wait a minute. If that does not help, try tomorrow." };
   if (status === 503) return { bg: "Снимките още не са включени.", en: "Photos are not set up yet." };
   return { bg: "Не се получи. Провери връзката и опитай пак.", en: "It did not work. Check the connection and try again." };
 }
@@ -112,7 +112,7 @@ async function scan(photos: Photo[], parts: number, passcode: string, context: o
 
   const response = await fetch(ROUTE, { method: "POST", body: form });
   if (!response.ok) throw new ScanError(response.status);
-  savePasscode(passcode);
+  if (passcode) savePasscode(passcode);
   return response.json();
 }
 
