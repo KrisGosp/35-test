@@ -235,6 +235,17 @@ const LOOKS: [RegExp, IconName, number][] = [
   [/бакал|паста|гъб|grocer|pasta/, "pasta", 42],
 ];
 
+// The order of the groups in every list. Unknown groups come last.
+const GROUP_ORDER: IconName[] = [
+  "meat", "fish", "dairy", "veg", "fruit", "herb", "frozen", "pasta", "flour", "can", "sauce", "spice", "nut", "sushi", "sweet", "pack",
+];
+
+export function groupRank(group: string) {
+  const text = normalize(group);
+  const look = LOOKS.find(([pattern]) => pattern.test(text));
+  return look ? GROUP_ORDER.indexOf(look[1]) : GROUP_ORDER.length;
+}
+
 export function GroupTile({ group }: { group: string }) {
   const text = normalize(group);
   const look = LOOKS.find(([pattern]) => pattern.test(text));

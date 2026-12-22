@@ -15,7 +15,7 @@ export type InvoiceDraft = {
 
 export type Draft = {
   tab: Tab;
-  supplier: string;
+  supplier: string; // "" shows the products of all suppliers
   quantities: Record<string, Record<ProductId, number>>; // by supplier
   invoice: InvoiceDraft | null;
 };

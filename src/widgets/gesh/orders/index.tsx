@@ -93,7 +93,7 @@ export function Orders() {
       {sheet?.type === "supplier" && <SupplierSheet key={sheet.id} id={sheet.id} onClose={close} />}
       {sheet?.type === "product" && <ProductSheet {...sheet} onClose={close} />}
       {sheet?.type === "import" && <ImportSheet onClose={close} />}
-      {sheet?.type === "send" && <SendSheet onClose={close} />}
+      {sheet?.type === "send" && <SendSheet supplier={sheet.supplier} onClose={close} />}
       {sheet?.type === "order" && <SavedOrderSheet id={sheet.id} onClose={close} />}
       {sheet?.type === "invoice" && <SavedInvoiceSheet id={sheet.id} onClose={close} />}
 

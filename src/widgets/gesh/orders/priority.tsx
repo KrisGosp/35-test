@@ -4,6 +4,7 @@
 import { useText } from "@/lib/i18n";
 import type { Text } from "@/widgets/types";
 import { useOrders } from "./context";
+import { unitPrice } from "./format";
 import { SupplierTile } from "./icons";
 import type { CatalogProduct } from "./types";
 
@@ -83,46 +84,39 @@ export function PriorityPicker({
   );
 }
 
-// Shown on the product itself. The number is the place in the order, so a removed supplier leaves no gap.
-export function PriorityLabel({ product }: { product: CatalogProduct }) {
-  const { t } = useText();
-  const { kitchen, openSheet } = useOrders();
-  const copies = kitchen.sameProduct(product.name);
-  if (copies.length < 2) return null;
+const chip = "inline-flex items-center gap-1.5 rounded-full py-0.5 text-[13px] font-semibold";
 
-  const name = (copy: CatalogProduct) => kitchen.supplier(copy.supplier)?.name ?? "";
-  const others = copies.filter((copy) => copy.supplier !== product.supplier).map(name).join(", ");
-  const chip = "inline-flex items-center gap-1.5 rounded-full py-0.5 text-[13px] font-semibold";
+// The suppliers of a product, first choice first. The number is the place in
+// the order, so a removed supplier leaves no gap.
+export function SupplierLabels({ copies }: { copies: CatalogProduct[] }) {
+  const { t } = useText();
+  const { kitchen } = useOrders();
+  const ranked = copies.length > 1 && copies.some((copy) => copy.priority);
 
   return (
-    <button
-      type="button"
-      onClick={() => openSheet({ type: "product", id: product.id })}
-      className="flex min-h-8 flex-wrap items-center gap-1.5 text-left"
-    >
-      {copies.some((copy) => copy.priority) ? (
-        copies.map((copy, index) =>
-          copy.priority ? (
-            <span
-              key={copy.id}
-              className={`${chip} pr-2.5 pl-0.5 ${index === 0 ? "bg-accent-soft text-accent" : "bg-background text-muted"}`}
-            >
-              <b className={`grid size-5 place-items-center rounded-full ${index === 0 ? "bg-accent text-on-accent" : "bg-surface text-foreground"}`}>
+    <span className="flex flex-wrap items-center gap-1.5">
+      {copies.map((copy, index) => {
+        const name = kitchen.supplier(copy.supplier)?.name;
+        const price = copies.length > 1 && kitchen.lastPrice(copy);
+        const first = ranked && index === 0;
+        return (
+          <span
+            key={copy.id}
+            className={`${chip} pr-2.5 ${ranked && copy.priority ? "pl-0.5" : "pl-2.5"} ${first ? "bg-accent-soft text-accent" : "bg-background text-muted"}`}
+          >
+            {ranked && copy.priority && (
+              <b className={`grid size-5 place-items-center rounded-full ${first ? "bg-accent text-on-accent" : "bg-surface text-foreground"}`}>
                 {index + 1}
               </b>
-              {name(copy)}
-            </span>
-          ) : (
-            <span key={copy.id} className={`${chip} bg-background px-2.5 text-muted`}>
-              {name(copy)}
-            </span>
-          ),
-        )
-      ) : (
-        <span className={`${chip} bg-background px-2.5 text-muted`}>
-          {t({ bg: `Има го и при ${others}. Задай приоритет`, en: `Also at ${others}. Set a priority` })}
-        </span>
+            )}
+            {name}
+            {price && ` ${unitPrice(price.price)}`}
+          </span>
+        );
+      })}
+      {copies.length > 1 && !ranked && (
+        <span className="text-[13px] font-semibold text-accent">{t({ bg: "Задай приоритет", en: "Set a priority" })}</span>
       )}
-    </button>
+    </span>
   );
 }

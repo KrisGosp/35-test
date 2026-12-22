@@ -45,6 +45,19 @@ export function useKitchen() {
       }
     }
 
+    // The same product can be sold by more than one supplier. The first choice comes first.
+    const place = new Map(suppliers.map((supplier, index) => [supplier.key, index]));
+    const families = new Map<string, CatalogProduct[]>();
+    for (const product of products.values()) {
+      const name = normalize(product.name);
+      const family = families.get(name);
+      if (family) family.push(product);
+      else families.set(name, [product]);
+    }
+    for (const family of families.values()) {
+      family.sort((a, b) => byPriority(a, b) || place.get(a.supplier)! - place.get(b.supplier)!);
+    }
+
     // Price history comes from the invoices, so deleting an invoice also removes its prices.
     const prices = new Map<string, PricePoint[]>();
     const addPrice = (id: string, point: PricePoint) => prices.set(id, [...(prices.get(id) ?? []), point]);
@@ -63,10 +76,10 @@ export function useKitchen() {
     for (const points of prices.values()) points.sort((a, b) => a.date.localeCompare(b.date)); // keeps the saving order within a day
     invoices.sort((a, b) => b.date.localeCompare(a.date));
 
-    return { suppliers, orders, invoices, catalog, products, prices };
+    return { suppliers, orders, invoices, catalog, products, families, prices };
   }, [items]);
 
-  const { suppliers, products, catalog, prices } = data;
+  const { suppliers, products, families, catalog, prices } = data;
   const all = (saves: Promise<boolean>[]) => Promise.all(saves).then((results) => results.every(Boolean));
 
   async function saveProducts(changes: ProductChange[]) {
@@ -106,9 +119,7 @@ export function useKitchen() {
       [...products.values()]
         .filter((product) => product.supplier === key)
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, "bg")),
-    // The same product can be sold by more than one supplier. The first choice comes first.
-    sameProduct: (name: string) =>
-      [...products.values()].filter((product) => normalize(product.name) === normalize(name)).sort(byPriority),
+    sameProduct: (name: string) => families.get(normalize(name)) ?? [],
     history: (id: string) => prices.get(id) ?? [],
     lastPrice: (product: CatalogProduct) => prices.get(product.id)?.filter((point) => point.unit === product.unit).at(-1),
     updateSupplier: (id: string, change: Partial<SupplierRow>) => update(id, change),

@@ -7,27 +7,23 @@ import {
   addDays, day, money, normalize, parseEntry, productCount, quantity, round, shortDate, unitName, unitPrice,
 } from "./format";
 import { shopStatus, statusText } from "./hours";
-import { GroupTile, Icon, SupplierTile } from "./icons";
-import { PriorityLabel } from "./priority";
-import type { CatalogProduct, Order, OrderRow, ProductId } from "./types";
+import { GroupFilter, GroupHeading, groupProducts, type Family } from "./groups";
+import { Icon, SupplierTile } from "./icons";
+import { SupplierLabels } from "./priority";
+import type { CatalogProduct, Order, OrderRow, ProductId, Supplier } from "./types";
 import { card, ConfirmButton, copyText, field, heading, Labelled, NumberInput, primary, Problem, Sheet, soft } from "./ui";
 import { changeDraft, setQuantity, useDraft } from "./use-draft";
 import { byPriority } from "./use-kitchen";
 
 const chip = "inline-flex min-h-12 shrink-0 items-center gap-2 rounded-full py-2 pr-4 pl-2.5 font-semibold shadow-sm";
 
-function useCurrentSupplier() {
-  const { kitchen } = useOrders();
-  const draft = useDraft();
-  return kitchen.supplier(draft.supplier) ?? kitchen.suppliers[0];
-}
-
 export function OrderScreen() {
   const { t } = useText();
   const { kitchen, now, openSheet } = useOrders();
-  const { quantities } = useDraft();
-  const supplier = useCurrentSupplier();
+  const { quantities, supplier: supplierKey } = useDraft();
+  const supplier = kitchen.supplier(supplierKey); // undefined: the products of all suppliers
   const [query, setQuery] = useState("");
+  const [chosenGroup, setChosenGroup] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
 
   const search = normalize(query);
@@ -36,7 +32,7 @@ export function OrderScreen() {
     kitchen.suppliers.map(({ key }) => [key, Object.keys(quantities[key] ?? {}).filter((id) => kitchen.products.has(id as ProductId)).length]),
   );
 
-  if (!supplier) {
+  if (!kitchen.suppliers.length) {
     return (
       <div className={`${card} grid justify-items-start gap-3`}>
         <h2 className={heading}>{t({ bg: "Още няма фирми", en: "No suppliers yet" })}</h2>
@@ -52,21 +48,26 @@ export function OrderScreen() {
     );
   }
 
-  const own = kitchen.productsOf(supplier.key);
   const matches = (product: CatalogProduct) => normalize(product.name).includes(search);
-  // A search looks in every supplier, the chosen one first.
-  const groups: { title: string; supplier?: string; products: CatalogProduct[] }[] = search
-    ? [supplier, ...kitchen.suppliers.filter((item) => item.key !== supplier.key)]
-        .map((item) => ({ title: item.name, supplier: item.name, products: kitchen.productsOf(item.key).filter(matches) }))
+  const groups = groupProducts(kitchen, supplier?.key ?? "", matches);
+  // A category that this supplier does not have is not a filter.
+  const group = groups.some(({ title }) => title === chosenGroup) ? chosenGroup : null;
+  // A search with a chosen supplier also shows what the others have.
+  const others = supplier && search
+    ? kitchen.suppliers
+        .filter((item) => item.key !== supplier.key)
+        .map((item) => ({ ...item, products: kitchen.productsOf(item.key).filter(matches) }))
         .filter(({ products }) => products.length)
-    : [...new Set(own.map((product) => product.group))].map((title) => ({ title, products: own.filter((product) => product.group === title) }));
+    : [];
 
   const entry = parseEntry(query);
-  const isNew = search !== "" && !own.some((product) => normalize(product.name) === search || normalize(product.name) === normalize(entry.name));
-  const last = kitchen.orders.find((order) => order.supplier === supplier.key);
+  const known = [search, normalize(entry.name)].flatMap((name) => kitchen.sameProduct(name));
+  const isNew = search !== "" && !known.some((product) => !supplier || product.supplier === supplier.key);
+  const last = supplier && kitchen.orders.find((order) => order.supplier === supplier.key);
+  const started = (supplier ? [supplier] : kitchen.suppliers).filter(({ key }) => counts.get(key));
 
   const repeat = (order: Order) => {
-    for (const line of order.lines) if (kitchen.products.has(line.product)) setQuantity(supplier.key, line.product, line.qty);
+    for (const line of order.lines) if (kitchen.products.has(line.product)) setQuantity(order.supplier, line.product, line.qty);
   };
 
   // Enter goes to the next product, so a whole list can be typed without the mouse.
@@ -93,8 +94,16 @@ export function OrderScreen() {
       </div>
 
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:px-0">
+        <button
+          type="button"
+          aria-pressed={!supplier}
+          onClick={() => changeDraft({ supplier: "" })}
+          className={`${chip} pl-4! ${supplier ? "bg-surface" : "bg-foreground text-background"}`}
+        >
+          {t({ bg: "Всички", en: "All" })}
+        </button>
         {kitchen.suppliers.map((item) => {
-          const chosen = item.key === supplier.key;
+          const chosen = item.key === supplier?.key;
           return (
             <button
               key={item.key}
@@ -116,14 +125,16 @@ export function OrderScreen() {
         })}
       </div>
 
-      <button type="button" onClick={() => openSheet({ type: "supplier", id: supplier.id })} className="flex min-h-12 items-center gap-3 text-left">
-        <SupplierTile name={supplier.name} />
-        <span className="min-w-0 flex-1">
-          <b className="block text-xl leading-tight break-words">{supplier.name}</b>
-          <span className="text-sm text-muted">{t(statusText(supplier, shopStatus(supplier, kitchen.orders, now)))}</span>
-        </span>
-        <Icon name="right" className="size-4 text-muted" />
-      </button>
+      {supplier && (
+        <button type="button" onClick={() => openSheet({ type: "supplier", id: supplier.id })} className="flex min-h-12 items-center gap-3 text-left">
+          <SupplierTile name={supplier.name} />
+          <span className="min-w-0 flex-1">
+            <b className="block text-xl leading-tight break-words">{supplier.name}</b>
+            <span className="text-sm text-muted">{t(statusText(supplier, shopStatus(supplier, kitchen.orders, now)))}</span>
+          </span>
+          <Icon name="right" className="size-4 text-muted" />
+        </button>
+      )}
 
       <div className="flex gap-2">
         <button type="button" className={`${soft} flex-auto gap-1.5! px-1! text-[15px]`} onClick={() => openSheet({ type: "product" })}>
@@ -139,7 +150,7 @@ export function OrderScreen() {
           {t({ bg: "Диктувай", en: "Dictate" })}
         </button>
       </div>
-      {writing && <WriteOrder supplier={supplier.key} onDone={(key) => changeDraft({ supplier: key })} />}
+      {writing && <WriteOrder supplier={supplier?.key ?? ""} onDone={(key) => supplier && changeDraft({ supplier: key })} />}
 
       {isNew && (
         <button
@@ -147,55 +158,81 @@ export function OrderScreen() {
           className={soft}
           onClick={() => openSheet({ type: "product", name: entry.name, unit: entry.unit, qty: entry.qty })}
         >
-          {t({ bg: `Добави „${entry.name}“ към ${supplier.name}`, en: `Add “${entry.name}” to ${supplier.name}` })}
+          {supplier
+            ? t({ bg: `Добави „${entry.name}“ към ${supplier.name}`, en: `Add “${entry.name}” to ${supplier.name}` })
+            : t({ bg: `Добави „${entry.name}“ като нов продукт`, en: `Add “${entry.name}” as a new product` })}
         </button>
       )}
-      {!search && last && !counts.get(supplier.key) && (
+      {!search && last && !counts.get(last.supplier) && (
         <button type="button" className={soft} onClick={() => repeat(last)}>
           <Icon name="repeat" />
           {t({ bg: "Повтори заявката от", en: "Repeat the order from" })} {shortDate(last.made)}
         </button>
       )}
 
+      <GroupFilter groups={groups} chosen={group} onChange={setChosenGroup} />
+
       <div onKeyDown={nextField} className="grid gap-4">
-        {groups.map(({ title, supplier: name, products }) => (
-          <section key={title} className={`${card} pb-1`}>
+        {groups
+          .filter(({ title }) => group === null || title === group)
+          .map(({ title, families }) => (
+            <section key={title} className={`${card} pb-1`}>
+              <GroupHeading title={title} count={families.length} />
+              {families.map((family) => (
+                <ProductRow key={normalize(family[0].name)} family={family} />
+              ))}
+            </section>
+          ))}
+        {others.map(({ key, name, products }) => (
+          <section key={key} className={`${card} pb-1`}>
             <h3 className="flex items-center gap-3 pb-2 text-lg font-bold">
-              {name ? <SupplierTile name={name} /> : <GroupTile group={title} />}
-              <span className="min-w-0 flex-1 break-words">{title || t({ bg: "Други", en: "Other" })}</span>
+              <SupplierTile name={name} />
+              <span className="min-w-0 flex-1 break-words">{name}</span>
               <span className="text-sm font-medium text-muted">{products.length}</span>
             </h3>
             {products.map((product) => (
-              <ProductRow key={product.id} product={product} />
+              <ProductRow key={product.id} family={[product]} />
             ))}
           </section>
         ))}
-        {!search && !own.length && (
+        {!search && !groups.length && (
           <p className={`${card} text-muted`}>
-            {t({ bg: `Още няма продукти от ${supplier.name}. Добави ги с „Продукт“.`, en: `No products from ${supplier.name} yet. Use “Product” to add them.` })}
+            {supplier
+              ? t({ bg: `Още няма продукти от ${supplier.name}. Добави ги с „Продукт“.`, en: `No products from ${supplier.name} yet. Use “Product” to add them.` })
+              : t({ bg: "Още няма продукти. Добави ги с „Продукт“.", en: "No products yet. Use “Product” to add them." })}
           </p>
         )}
       </div>
 
-      {counts.get(supplier.key)! > 0 && <OrderBar count={counts.get(supplier.key)!} />}
+      {started.length > 0 && <OrderBar suppliers={started} count={started.reduce((sum, { key }) => sum + counts.get(key)!, 0)} />}
     </div>
   );
 }
 
-function ProductRow({ product }: { product: CatalogProduct }) {
+// `family` has all copies of the product in the list of all suppliers, and one copy in the list of a single supplier.
+function ProductRow({ family }: { family: Family }) {
   const { t, lang } = useText();
   const { kitchen, openSheet } = useOrders();
-  const { quantities } = useDraft();
-  const qty = quantities[product.supplier]?.[product.id];
+  const { quantities, supplier } = useDraft();
+  const all = !kitchen.supplier(supplier);
+  const amount = (copy: CatalogProduct) => quantities[copy.supplier]?.[copy.id];
+  // A new quantity goes to the first choice of supplier.
+  const product = family.find(amount) ?? family[0];
+  const qty = amount(product);
+  const copies = kitchen.sameProduct(product.name);
   const price = kitchen.lastPrice(product);
-  const elsewhere = kitchen
-    .sameProduct(product.name)
-    .filter((other) => other.supplier !== product.supplier && quantities[other.supplier]?.[other.id])
+  const elsewhere = copies
+    .filter((other) => other.supplier !== product.supplier && amount(other))
     .map((other) => kitchen.supplier(other.supplier)?.name);
 
   function change(value: number | null) {
-    changeDraft({ supplier: product.supplier });
+    if (!all) changeDraft({ supplier: product.supplier });
     setQuantity(product.supplier, product.id, value);
+  }
+  function moveTo(copy: CatalogProduct) {
+    if (copy.id === product.id || !qty) return;
+    setQuantity(product.supplier, product.id, null);
+    setQuantity(copy.supplier, copy.id, qty);
   }
   const step = "grid size-10.5 place-items-center rounded-full text-2xl leading-none";
 
@@ -218,7 +255,11 @@ function ProductRow({ product }: { product: CatalogProduct }) {
             </span>
           )}
         </p>
-        <PriorityLabel product={product} />
+        {(all || copies.length > 1) && (
+          <button type="button" onClick={() => openSheet({ type: "product", id: product.id })} className="flex min-h-8 items-center text-left">
+            <SupplierLabels copies={copies} />
+          </button>
+        )}
       </div>
       <div className={`flex rounded-full p-1 ${qty ? "bg-accent-soft text-accent" : "bg-background text-muted"}`}>
         <button
@@ -245,36 +286,54 @@ function ProductRow({ product }: { product: CatalogProduct }) {
           +
         </button>
       </div>
+      {all && !!qty && copies.length > 1 && (
+        <div className="col-span-2 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted">{t({ bg: "Поръчай от", en: "Order from" })}</span>
+          {copies.map((copy) => (
+            <button
+              key={copy.id}
+              type="button"
+              aria-pressed={copy.id === product.id}
+              onClick={() => moveTo(copy)}
+              className={`min-h-11 rounded-full px-4 font-semibold ${copy.id === product.id ? "bg-accent text-on-accent" : "bg-background"}`}
+            >
+              {kitchen.supplier(copy.supplier)?.name}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function useOrderLines() {
+function useOrderLines(suppliers: string[]) {
   const { kitchen } = useOrders();
   const { quantities } = useDraft();
-  const supplier = useCurrentSupplier();
-  const lines = Object.entries(supplier ? (quantities[supplier.key] ?? {}) : {}).flatMap(([id, qty]) => {
-    const product = kitchen.products.get(id as ProductId);
-    return product ? [{ product, qty }] : [];
-  });
+  const lines = suppliers.flatMap((key) =>
+    Object.entries(quantities[key] ?? {}).flatMap(([id, qty]) => {
+      const product = kitchen.products.get(id as ProductId);
+      return product ? [{ product, qty }] : [];
+    }),
+  );
   return lines.sort((a, b) => a.product.order - b.product.order);
 }
 
+// Every supplier gets its own order, so the button opens the first one that is not sent yet.
 // Leaves room on the right for the round chat button on a phone.
-function OrderBar({ count }: { count: number }) {
+function OrderBar({ suppliers, count }: { suppliers: Supplier[]; count: number }) {
   const { t } = useText();
   const { kitchen, openSheet } = useOrders();
-  const supplier = useCurrentSupplier();
-  const total = useOrderLines().reduce((sum, { product, qty }) => sum + (kitchen.lastPrice(product)?.price ?? 0) * qty, 0);
+  const lines = useOrderLines(suppliers.map(({ key }) => key));
+  const total = lines.reduce((sum, { product, qty }) => sum + (kitchen.lastPrice(product)?.price ?? 0) * qty, 0);
 
   return (
     <div className="sticky bottom-4 z-[5] flex min-h-16 items-center gap-3 rounded-3xl bg-foreground p-2 pl-5 text-background shadow-xl max-lg:mr-20">
       <p className="min-w-0 flex-1 text-sm">
-        <b className="block truncate text-base">{supplier?.name}</b>
+        <b className="block truncate text-base">{suppliers.map(({ name }) => name).join(", ")}</b>
         {t(productCount(count))}
         {total > 0 && `, ${t({ bg: "около", en: "about" })} ${money(total)}`}
       </p>
-      <button type="button" className={primary} onClick={() => openSheet({ type: "send" })}>
+      <button type="button" className={primary} onClick={() => openSheet({ type: "send", supplier: suppliers[0].key })}>
         {t({ bg: "Готово", en: "Done" })}
       </button>
     </div>
@@ -350,12 +409,12 @@ function orderText(order: Pick<OrderRow, "due" | "lines" | "note">) {
 
 const preview = "rounded-2xl bg-background p-4 break-words whitespace-pre-wrap select-text";
 
-export function SendSheet({ onClose }: { onClose: () => void }) {
+export function SendSheet({ supplier: key, onClose }: { supplier: string; onClose: () => void }) {
   const { t } = useText();
   const { kitchen, now, notify } = useOrders();
-  const { quantities } = useDraft();
-  const supplier = useCurrentSupplier();
-  const orderLines = useOrderLines();
+  const { quantities, supplier: shown } = useDraft();
+  const supplier = kitchen.supplier(key);
+  const orderLines = useOrderLines([key]);
   const [due, setDue] = useState(() => addDays(now, 1));
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -376,7 +435,7 @@ export function SendSheet({ onClose }: { onClose: () => void }) {
     }
     const rest = Object.fromEntries(Object.entries(quantities).filter(([key]) => key !== supplier.key));
     const next = kitchen.suppliers.find(({ key }) => Object.keys(rest[key] ?? {}).some((id) => kitchen.products.has(id as ProductId)));
-    changeDraft({ quantities: rest, ...(next ? { supplier: next.key } : { tab: "today" }) });
+    changeDraft({ quantities: rest, ...(next ? { supplier: kitchen.supplier(shown) ? next.key : "" } : { tab: "today" }) });
     notify(
       [
         copied
