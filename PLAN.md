@@ -91,6 +91,7 @@ Local development and the live site share the same database. **Why:** there is n
 - **`/`** has two large buttons: **Kris** and **Gesh**.
 - **`/kris`, `/gesh`** list that person's widgets, or show an empty state.
 - **`/kris/[slug]`, `/gesh/[slug]`** show one widget with a back link. Unknown addresses return a 404.
+- **`/images`** is the shared image library: take a photo, choose files, open or delete an image.
 - **Header:** app name (links home) and the BG/EN switch.
 - **Chat on desktop (1024px and up):** always visible in a 340px column on the right, with its own scroll.
 - **Chat below 1024px:** a round button at bottom right opens it full screen. Add bottom padding to pages so the button never covers a control.
@@ -137,6 +138,14 @@ widget_items
   data        jsonb not null
   created_at  timestamptz not null default now()
   index on (widget, created_at)
+
+images
+  id          uuid primary key default gen_random_uuid()
+  name        text not null          -- 1-100 characters
+  data        bytea not null         -- JPEG, up to 1.5 MB
+  thumb       bytea not null         -- small JPEG for lists, up to 100 KB
+  created_at  timestamptz not null default now()
+  index on (created_at)
 ```
 
 `widget_items` is one generic table for all widgets. **Why:** a new widget needs no new tables or API routes, so it can go live the same day.
@@ -154,6 +163,10 @@ Create the tables with `drizzle-kit push`. No migration files yet.
 | `POST /api/items/[widget]` | `{ data }`, creates an item |
 | `PATCH /api/items/[widget]/[id]` | `{ data }`, merged into the existing data |
 | `DELETE /api/items/[widget]/[id]` | Deletes an item |
+| `GET /api/images` | All shared images, newest first, without the image data |
+| `POST /api/images` | Form with `name`, `image` and `thumb` (JPEG), returns the saved image |
+| `GET /api/images/[id]` | The JPEG itself; `?size=thumb` gives the small one |
+| `DELETE /api/images/[id]` | Deletes an image |
 
 `[widget]` in the URL is `owner--slug` (`gesh--prep-list`) and is stored as `owner/slug`.
 
@@ -204,6 +217,22 @@ const { items, add, update, remove, loading, error } =
 - If a save fails, it sets `error` and reloads the items.
 - Wrap each widget in an error boundary, so a broken widget does not take down the chat.
 - Texts use `t({ bg: "Добави", en: "Add" })`. Save the language in a cookie, so pages render in the right language.
+
+### Images in widgets
+
+A widget that needs an image uses the picker. It offers the camera, the device files and the shared images. New photos are added to the shared images too.
+
+```tsx
+import { ImagePicker } from "@/components/images/image-picker";
+import { imageUrl } from "@/lib/use-images";
+
+<ImagePicker onPick={(image) => add({ imageId: image.id })} />
+<img src={imageUrl(item.data.imageId)} alt="" />
+```
+
+- Save only the image `id` in the widget item. Item data is limited to 10 KB.
+- Handle an image that no longer loads: anyone can delete a shared image.
+- The library holds at most 200 images. **Why:** they are in the same free Neon database as everything else.
 
 ## 8. Setup
 
