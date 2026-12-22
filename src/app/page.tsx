@@ -21,6 +21,15 @@ export default async function HomePage() {
           </Link>
         ))}
       </div>
+      <Link
+        href="/images"
+        className="mt-4 block rounded-2xl border border-line bg-surface p-5 hover:border-accent"
+      >
+        <span className="block text-lg font-semibold">{t({ bg: "Общи снимки", en: "Shared images" })}</span>
+        <span className="mt-1 block text-muted">
+          {t({ bg: "Снимки, които всички уиджети могат да ползват", en: "Images that every widget can use" })}
+        </span>
+      </Link>
     </>
   );
 }
