@@ -35,7 +35,7 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
   const [newGroup, setNewGroup] = useState("");
   const [price, setPrice] = useState("");
   const [chosen, setChosen] = useState<string[]>(() =>
-    product ? copies.map((copy) => copy.supplier) : [kitchen.supplier(draft.supplier)?.key ?? kitchen.suppliers[0]?.key].filter((key) => key !== undefined),
+    product ? copies.map((copy) => copy.supplier) : kitchen.supplier(draft.supplier) ? [draft.supplier] : [],
   );
   const [priorities, setPriorities] = useState<Priorities>(() =>
     closeGaps(Object.fromEntries(copies.flatMap((copy) => (copy.priority ? [[copy.supplier, copy.priority]] : [])))),
@@ -107,7 +107,8 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
     });
     if (!product) {
       if (qty) setQuantity(added[0].supplier, added[0].id, qty);
-      changeDraft({ supplier: added[0].supplier });
+      // The list of all suppliers stays open, and it has the new product too.
+      if (kitchen.supplier(draft.supplier)) changeDraft({ supplier: added[0].supplier });
     }
     notify(product ? t({ bg: "Запазено.", en: "Saved." }) : t({ bg: "Продуктът е добавен.", en: "The product is added." }));
     onClose();

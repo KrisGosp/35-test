@@ -112,7 +112,7 @@ function Hero() {
       <div className="relative mt-3 grid grid-cols-2 gap-2.5">
         <button
           type="button"
-          onClick={() => changeDraft({ tab: "order" })}
+          onClick={() => changeDraft({ tab: "order", supplier: "" })}
           className="min-h-14 rounded-2xl bg-white px-2 font-bold text-[#0b5a53]"
         >
           {t({ bg: "Нова заявка", en: "New order" })}

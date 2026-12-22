@@ -4,9 +4,10 @@ import { useState } from "react";
 import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import { day, normalize, percent, unitName, unitPrice } from "./format";
-import { GroupTile, Icon } from "./icons";
+import { GroupFilter, GroupHeading, groupProducts } from "./groups";
+import { Icon } from "./icons";
 import { invoicesCsv } from "./invoice-math";
-import { CHOICES } from "./priority";
+import { SupplierLabels } from "./priority";
 import { card, field, listRow, soft } from "./ui";
 
 export function ProductsScreen() {
@@ -14,11 +15,11 @@ export function ProductsScreen() {
   const { kitchen, now, openSheet } = useOrders();
   const [query, setQuery] = useState("");
   const [supplier, setSupplier] = useState("");
+  const [chosenGroup, setChosenGroup] = useState<string | null>(null);
 
   const search = normalize(query);
-  const products = [...kitchen.products.values()]
-    .filter((product) => (!supplier || product.supplier === supplier) && normalize(product.name).includes(search))
-    .sort((a, b) => a.name.localeCompare(b.name, "bg"));
+  const groups = groupProducts(kitchen, supplier, (product) => normalize(product.name).includes(search));
+  const group = groups.some(({ title }) => title === chosenGroup) ? chosenGroup : null;
 
   function download() {
     const url = URL.createObjectURL(new Blob([invoicesCsv(kitchen.invoices)], { type: "text/csv" }));
@@ -75,46 +76,46 @@ export function ProductsScreen() {
         )}
       </div>
 
-      <div className={`${card} py-1`}>
-        {products.map((product) => {
-          const history = kitchen.history(product.id).filter((point) => point.unit === product.unit);
-          const price = history.at(-1);
-          const before = history.at(-2);
-          const change = price && before ? price.price / before.price - 1 : 0;
-          const copies = product.priority ? kitchen.sameProduct(product.name) : [];
-          const choice = copies.length > 1 ? CHOICES[copies.findIndex((copy) => copy.id === product.id)] : undefined;
-          return (
-            <button key={product.id} type="button" onClick={() => openSheet({ type: "product", id: product.id })} className={listRow}>
-              <GroupTile group={product.group} />
-              <span className="min-w-0 flex-1">
-                <b className="block break-words">{product.name}</b>
-                <span className="text-sm text-muted">
-                  {kitchen.supplier(product.supplier)?.name}
-                  {choice && `, ${t(choice).toLowerCase()}`}
-                </span>
-              </span>
-              <span className="text-right text-sm text-muted">
-                {price ? (
-                  <>
-                    <b className="block text-base whitespace-nowrap text-foreground">{unitPrice(price.price)}</b>
-                    {t({ bg: "за", en: "per" })} {unitName(product.unit, lang)}
-                    {Math.abs(change) > 0.005 && (
-                      <span className={change > 0 ? "font-bold text-danger" : ""}>
-                        {" "}
-                        {change > 0 ? "+" : "−"}
-                        {percent(change)}
-                      </span>
+      <GroupFilter groups={groups} chosen={group} onChange={setChosenGroup} />
+      {groups
+        .filter(({ title }) => group === null || title === group)
+        .map(({ title, families }) => (
+          <section key={title} className={`${card} pb-1`}>
+            <GroupHeading title={title} count={families.length} />
+            {families.map(([product]) => {
+              const history = kitchen.history(product.id).filter((point) => point.unit === product.unit);
+              const price = history.at(-1);
+              const before = history.at(-2);
+              const change = price && before ? price.price / before.price - 1 : 0;
+              return (
+                <button key={product.id} type="button" onClick={() => openSheet({ type: "product", id: product.id })} className={listRow}>
+                  <span className="min-w-0 flex-1">
+                    <b className="block pb-1 break-words">{product.name}</b>
+                    <SupplierLabels copies={kitchen.sameProduct(product.name)} />
+                  </span>
+                  <span className="text-right text-sm text-muted">
+                    {price ? (
+                      <>
+                        <b className="block text-base whitespace-nowrap text-foreground">{unitPrice(price.price)}</b>
+                        {t({ bg: "за", en: "per" })} {unitName(product.unit, lang)}
+                        {Math.abs(change) > 0.005 && (
+                          <span className={change > 0 ? "font-bold text-danger" : ""}>
+                            {" "}
+                            {change > 0 ? "+" : "−"}
+                            {percent(change)}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      t({ bg: "без цена", en: "no price" })
                     )}
-                  </>
-                ) : (
-                  t({ bg: "без цена", en: "no price" })
-                )}
-              </span>
-            </button>
-          );
-        })}
-        {!products.length && <p className="py-4 text-muted">{t({ bg: "Няма такива продукти.", en: "No such products." })}</p>}
-      </div>
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+        ))}
+      {!groups.length && <p className={`${card} text-muted`}>{t({ bg: "Няма такива продукти.", en: "No such products." })}</p>}
     </div>
   );
 }
