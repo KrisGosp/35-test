@@ -10,7 +10,7 @@ export type SheetState =
   | { type: "supplier"; id?: string }
   | { type: "product"; id?: ProductId; name?: string; unit?: string; qty?: number | null }
   | { type: "import" }
-  | { type: "send"; supplier: string }
+  | { type: "cart" }
   | { type: "order"; id: string }
   | { type: "invoice"; id: string };
 

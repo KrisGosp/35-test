@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent } from "react";
 import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import {
-  addDays, day, money, normalize, parseEntry, productCount, quantity, round, shortDate, unitName, unitPrice,
+  addDays, countText, day, money, normalize, parseEntry, productCount, quantity, round, shortDate, unitName, unitPrice,
 } from "./format";
 import { shopStatus, statusText } from "./hours";
 import { GroupFilter, GroupHeading, groupProducts, type Family } from "./groups";
@@ -64,7 +64,6 @@ export function OrderScreen() {
   const known = [search, normalize(entry.name)].flatMap((name) => kitchen.sameProduct(name));
   const isNew = search !== "" && !known.some((product) => !supplier || product.supplier === supplier.key);
   const last = supplier && kitchen.orders.find((order) => order.supplier === supplier.key);
-  const started = (supplier ? [supplier] : kitchen.suppliers).filter(({ key }) => counts.get(key));
 
   const repeat = (order: Order) => {
     for (const line of order.lines) if (kitchen.products.has(line.product)) setQuantity(order.supplier, line.product, line.qty);
@@ -204,7 +203,7 @@ export function OrderScreen() {
         )}
       </div>
 
-      {started.length > 0 && <OrderBar suppliers={started} count={started.reduce((sum, { key }) => sum + counts.get(key)!, 0)} />}
+      <CartBar />
     </div>
   );
 }
@@ -306,35 +305,41 @@ function ProductRow({ family }: { family: Family }) {
   );
 }
 
-function useOrderLines(suppliers: string[]) {
+type Cart = { supplier: Supplier; lines: { product: CatalogProduct; qty: number }[] };
+
+// The unfinished orders, one for every supplier that has a quantity.
+function useCarts(): Cart[] {
   const { kitchen } = useOrders();
   const { quantities } = useDraft();
-  const lines = suppliers.flatMap((key) =>
-    Object.entries(quantities[key] ?? {}).flatMap(([id, qty]) => {
+  return kitchen.suppliers.flatMap((supplier) => {
+    const lines = Object.entries(quantities[supplier.key] ?? {}).flatMap(([id, qty]) => {
       const product = kitchen.products.get(id as ProductId);
       return product ? [{ product, qty }] : [];
-    }),
-  );
-  return lines.sort((a, b) => a.product.order - b.product.order);
+    });
+    return lines.length ? [{ supplier, lines: lines.sort((a, b) => a.product.order - b.product.order) }] : [];
+  });
 }
 
-// Every supplier gets its own order, so the button opens the first one that is not sent yet.
+const supplierCount = (count: number) => countText(count, { bg: "фирма", en: "supplier" }, { bg: "фирми", en: "suppliers" });
+
 // Leaves room on the right for the round chat button on a phone.
-function OrderBar({ suppliers, count }: { suppliers: Supplier[]; count: number }) {
+function CartBar() {
   const { t } = useText();
   const { kitchen, openSheet } = useOrders();
-  const lines = useOrderLines(suppliers.map(({ key }) => key));
+  const carts = useCarts();
+  if (!carts.length) return null;
+  const lines = carts.flatMap((cart) => cart.lines);
   const total = lines.reduce((sum, { product, qty }) => sum + (kitchen.lastPrice(product)?.price ?? 0) * qty, 0);
 
   return (
     <div className="sticky bottom-4 z-[5] flex min-h-16 items-center gap-3 rounded-3xl bg-foreground p-2 pl-5 text-background shadow-xl max-lg:mr-20">
       <p className="min-w-0 flex-1 text-sm">
-        <b className="block truncate text-base">{suppliers.map(({ name }) => name).join(", ")}</b>
-        {t(productCount(count))}
+        <b className="block truncate text-base">{t(productCount(lines.length))}</b>
+        {t(supplierCount(carts.length))}
         {total > 0 && `, ${t({ bg: "около", en: "about" })} ${money(total)}`}
       </p>
-      <button type="button" className={primary} onClick={() => openSheet({ type: "send", supplier: suppliers[0].key })}>
-        {t({ bg: "Готово", en: "Done" })}
+      <button type="button" className={primary} onClick={() => openSheet({ type: "cart" })}>
+        {t({ bg: "Количка", en: "Cart" })}
       </button>
     </div>
   );
@@ -409,65 +414,116 @@ function orderText(order: Pick<OrderRow, "due" | "lines" | "note">) {
 
 const preview = "rounded-2xl bg-background p-4 break-words whitespace-pre-wrap select-text";
 
-export function SendSheet({ supplier: key, onClose }: { supplier: string; onClose: () => void }) {
+// One message for every supplier. Copying also saves the order and empties that part of the cart.
+export function CartSheet({ onClose }: { onClose: () => void }) {
   const { t } = useText();
   const { kitchen, now, notify } = useOrders();
-  const { quantities, supplier: shown } = useDraft();
-  const supplier = kitchen.supplier(key);
-  const orderLines = useOrderLines([key]);
+  const carts = useCarts();
   const [due, setDue] = useState(() => addDays(now, 1));
-  const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [done, setDone] = useState<{ key: string; name: string; text: string }[]>([]);
+  const [saving, setSaving] = useState("");
   const [problem, setProblem] = useState("");
-  if (!supplier) return null;
 
-  const lines = orderLines.map(({ product, qty }) => ({ product: product.id, name: product.name, unit: product.unit, qty }));
-  const order = { due, note: note.trim(), lines };
+  const order = ({ supplier, lines }: Cart) => ({
+    due,
+    note: (notes[supplier.key] ?? "").trim(),
+    lines: lines.map(({ product, qty }) => ({ product: product.id, name: product.name, unit: product.unit, qty })),
+  });
+  const copyMessage = (copied: boolean) =>
+    copied ? t({ bg: "Копирано. Постави го във Viber.", en: "Copied. Paste it in Viber." }) : t({ bg: "Не се копира. Маркирай текста.", en: "Not copied. Select the text." });
 
-  const send = async () => {
-    setSaving(true);
-    const copied = await copyText(orderText(order));
-    const saved = await kitchen.addOrder({ ...order, supplier: supplier.key, supplierName: supplier.name, made: day(now), status: "sent" });
-    setSaving(false);
-    if (!saved) {
-      setProblem(t({ bg: "Заявката не се запази. Опитай пак.", en: "The order was not saved. Try again." }));
-      return;
-    }
-    const rest = Object.fromEntries(Object.entries(quantities).filter(([key]) => key !== supplier.key));
-    const next = kitchen.suppliers.find(({ key }) => Object.keys(rest[key] ?? {}).some((id) => kitchen.products.has(id as ProductId)));
-    changeDraft({ quantities: rest, ...(next ? { supplier: kitchen.supplier(shown) ? next.key : "" } : { tab: "today" }) });
-    notify(
-      [
-        copied
-          ? t({ bg: "Копирана и записана.", en: "Copied and saved." })
-          : t({ bg: "Записана. Копирай я от „Днес“.", en: "Saved. Copy it from “Today”." }),
-        next ? t({ bg: `Остава и ${next.name}.`, en: `${next.name} is next.` }) : "",
-      ].join(" "),
-    );
-    onClose();
-  };
+  async function send(cart: Cart) {
+    const { supplier } = cart;
+    const text = orderText(order(cart));
+    setSaving(supplier.key);
+    setProblem("");
+    const copied = await copyText(text);
+    const saved = await kitchen.addOrder({ ...order(cart), supplier: supplier.key, supplierName: supplier.name, made: day(now), status: "sent" });
+    setSaving("");
+    if (!saved) return setProblem(t({ bg: `Заявката към ${supplier.name} не се запази. Опитай пак.`, en: `The order to ${supplier.name} was not saved. Try again.` }));
+    setDone((list) => [...list, { key: `${supplier.key}-${list.length}`, name: supplier.name, text }]);
+    changeDraft(({ quantities }) => ({ quantities: Object.fromEntries(Object.entries(quantities).filter(([key]) => key !== supplier.key)) }));
+    notify(copyMessage(copied));
+  }
 
   return (
-    <Sheet title={supplier.name} onClose={onClose}>
-      <div className="grid grid-cols-2 gap-3">
-        <Labelled label={t({ bg: "За дата", en: "For date" })}>
-          <input type="date" value={due} onChange={(event) => setDue(event.target.value || addDays(now, 1))} className={field} />
-        </Labelled>
-        <Labelled label={t({ bg: "Бележка", en: "Note" })}>
-          <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} className={field} />
-        </Labelled>
-      </div>
-      <p className={preview}>{orderText(order)}</p>
+    <Sheet title={t({ bg: "Количка", en: "Cart" })} onClose={onClose}>
+      {carts.length > 0 ? (
+        <>
+          <p className="text-muted">
+            {t({
+              bg: "Копирай съобщението за всяка фирма и го постави в групата ѝ. Заявката се записва сама.",
+              en: "Copy the message for each supplier and paste it in their group. The order is saved too.",
+            })}
+          </p>
+          <Labelled label={t({ bg: "За дата", en: "For date" })}>
+            <input type="date" value={due} onChange={(event) => setDue(event.target.value || addDays(now, 1))} className={field} />
+          </Labelled>
+        </>
+      ) : (
+        <p className="font-semibold">{t({ bg: "Всички заявки са копирани и записани.", en: "All orders are copied and saved." })}</p>
+      )}
       <Problem>{problem}</Problem>
-      <button type="button" className={primary} disabled={saving || !lines.length} onClick={send}>
-        {t({ bg: "Копирай и запиши", en: "Copy and save" })}
-      </button>
-      <p className="text-sm text-muted">
-        {t({
-          bg: "Постави текста във Viber, SMS или имейл до фирмата. Приложението не я изпраща само.",
-          en: "Paste the text into Viber, SMS or email. The app does not send it by itself.",
-        })}
-      </p>
+
+      {carts.map((cart) => {
+        const { key, name } = cart.supplier;
+        return (
+          <section key={key} aria-label={name} className="grid gap-3 border-t border-line pt-4">
+            <div className="flex items-center gap-3">
+              <SupplierTile name={name} />
+              <h3 className="min-w-0 flex-1 text-lg font-bold break-words">{name}</h3>
+              <button
+                type="button"
+                className="min-h-11 px-2 font-semibold text-accent"
+                onClick={() => {
+                  changeDraft({ tab: "order", supplier: key });
+                  onClose();
+                }}
+              >
+                {t({ bg: "Промени", en: "Edit" })}
+              </button>
+            </div>
+            <p className={preview}>{orderText(order(cart))}</p>
+            <input
+              value={notes[key] ?? ""}
+              onChange={(event) => setNotes({ ...notes, [key]: event.target.value })}
+              maxLength={200}
+              aria-label={`${t({ bg: "Бележка", en: "Note" })}: ${name}`}
+              placeholder={t({ bg: "Бележка (по желание)", en: "Note (optional)" })}
+              className={field}
+            />
+            <button type="button" className={primary} disabled={saving !== ""} onClick={() => send(cart)}>
+              {t({ bg: `Копирай за ${name}`, en: `Copy for ${name}` })}
+            </button>
+          </section>
+        );
+      })}
+
+      {done.map(({ key, name, text }) => (
+        <div key={key} className="flex items-center gap-3 border-t border-line pt-3">
+          <SupplierTile name={name} />
+          <p className="min-w-0 flex-1 font-semibold break-words">
+            {name}
+            <span className="block text-sm font-medium text-accent">{t({ bg: "копирана и записана", en: "copied and saved" })}</span>
+          </p>
+          <button type="button" className={soft} onClick={async () => notify(copyMessage(await copyText(text)))}>
+            {t({ bg: "Копирай пак", en: "Copy again" })}
+          </button>
+        </div>
+      ))}
+      {!carts.length && (
+        <button
+          type="button"
+          className={primary}
+          onClick={() => {
+            changeDraft({ tab: "today" });
+            onClose();
+          }}
+        >
+          {t({ bg: "Готово", en: "Done" })}
+        </button>
+      )}
     </Sheet>
   );
 }

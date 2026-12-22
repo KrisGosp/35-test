@@ -8,7 +8,7 @@ import { byTimeLeft, duration, shopStatus } from "./hours";
 import { Icon, type IconName } from "./icons";
 import { ImportSheet } from "./import-sheet";
 import { InvoiceScreen, SavedInvoiceSheet } from "./invoice-screen";
-import { OrderScreen, SavedOrderSheet, SendSheet } from "./order-screen";
+import { CartSheet, OrderScreen, SavedOrderSheet } from "./order-screen";
 import { ProductSheet } from "./product-sheet";
 import { ProductsScreen } from "./products-screen";
 import { SupplierSheet, SuppliersSheet } from "./supplier-sheets";
@@ -93,12 +93,22 @@ export function Orders() {
       {sheet?.type === "supplier" && <SupplierSheet key={sheet.id} id={sheet.id} onClose={close} />}
       {sheet?.type === "product" && <ProductSheet {...sheet} onClose={close} />}
       {sheet?.type === "import" && <ImportSheet onClose={close} />}
-      {sheet?.type === "send" && <SendSheet supplier={sheet.supplier} onClose={close} />}
+      {sheet?.type === "cart" && <CartSheet onClose={close} />}
       {sheet?.type === "order" && <SavedOrderSheet id={sheet.id} onClose={close} />}
       {sheet?.type === "invoice" && <SavedInvoiceSheet id={sheet.id} onClose={close} />}
 
       <div role="status" className="pointer-events-none fixed inset-x-4 top-4 z-30 flex justify-center">
-        {message && <p className="rounded-full bg-foreground px-5 py-3 font-semibold text-background shadow-lg">{message}</p>}
+        {message && (
+          // A popover is drawn above an open sheet.
+          <p
+            key={message}
+            popover="manual"
+            ref={(element) => element?.showPopover()}
+            className="fixed top-4 bottom-auto mx-auto max-w-[calc(100vw-2rem)] rounded-3xl bg-foreground px-5 py-3 font-semibold text-background shadow-lg"
+          >
+            {message}
+          </p>
+        )}
       </div>
     </OrdersContext>
   );
