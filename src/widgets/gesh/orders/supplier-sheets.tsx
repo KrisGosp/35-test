@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
-import { normalize, productCount } from "./format";
+import { newProductId, normalize, productCount } from "./format";
 import { DEFAULT_LEAD, parseClock, shopStatus, statusText, WEEKDAYS } from "./hours";
 import { SupplierTile } from "./icons";
 import type { Hours } from "./types";
 import { ConfirmButton, field, heading, Labelled, listRow, primary, Problem, Sheet, soft } from "./ui";
-import { changeDraft } from "./use-draft";
+import { changeDraft, setQuantity, useDraft } from "./use-draft";
+import type { ProductChange } from "./use-kitchen";
 
 export function SuppliersSheet({ onClose }: { onClose: () => void }) {
   const { t } = useText();
@@ -42,6 +43,7 @@ type DayForm = { open: boolean; from: string; to: string };
 export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => void }) {
   const { t } = useText();
   const { kitchen, notify, openSheet } = useOrders();
+  const { quantities } = useDraft();
   const supplier = kitchen.suppliers.find((item) => item.id === id);
   const products = supplier ? kitchen.productsOf(supplier.key) : [];
   const others = kitchen.suppliers.filter((item) => item.id !== id);
@@ -54,6 +56,7 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
     }),
   );
   const [lead, setLead] = useState(supplier?.remind === false ? 0 : (supplier?.lead ?? DEFAULT_LEAD));
+  const [target, setTarget] = useState(others[0]?.key ?? "");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
 
@@ -96,6 +99,41 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
     if (!saved) return setProblem(t({ bg: "Фирмата не се запази. Опитай пак.", en: "The supplier was not saved. Try again." }));
     if (typeof saved === "string") changeDraft({ supplier: saved });
     notify(t({ bg: "Запазено.", en: "Saved." }));
+    onClose();
+  }
+
+  // Prices stay in the invoices of the old supplier. A product the target already has is not doubled.
+  async function moveProducts() {
+    const moves = products.map((product) => {
+      const existing = kitchen.sameProduct(product.name).find((item) => item.supplier === target);
+      return { product, existing, newId: existing?.id ?? newProductId() };
+    });
+    const changes: ProductChange[] = moves.flatMap(({ product, existing, newId }) => [
+      ...(existing
+        ? []
+        : [
+            {
+              supplier: target,
+              id: newId,
+              product: {
+                name: product.name,
+                unit: product.unit,
+                group: product.group,
+                order: product.order,
+                ...(product.priority ? { priority: product.priority } : {}),
+              },
+            },
+          ]),
+      { supplier: product.supplier, id: product.id, product: null },
+    ]);
+    if (!(await kitchen.saveProducts(changes))) return;
+    for (const { product, newId } of moves) {
+      const amount = quantities[product.supplier]?.[product.id];
+      if (!amount) continue;
+      setQuantity(product.supplier, product.id, null);
+      if (!quantities[target]?.[newId]) setQuantity(target, newId, amount);
+    }
+    notify(t({ bg: "Продуктите са преместени.", en: "The products are moved." }));
     onClose();
   }
 
@@ -173,6 +211,21 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
         {t({ bg: "Запази", en: "Save" })}
       </button>
 
+      {products.length > 0 && others.length > 0 && (
+        <section className="grid gap-2">
+          <h3 className={heading}>{t({ bg: "Премести продуктите", en: "Move the products" })}</h3>
+          <Labelled label={`${t({ bg: "Към фирма", en: "To supplier" })} (${t(productCount(products.length))})`}>
+            <select value={target} onChange={(event) => setTarget(event.target.value)} className={field}>
+              {others.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Labelled>
+          <ConfirmButton onConfirm={moveProducts}>{t({ bg: "Премести всички", en: "Move all" })}</ConfirmButton>
+        </section>
+      )}
       {supplier && (
         <ConfirmButton
           ask={
