@@ -17,12 +17,21 @@ export type Product = {
 // "1" is Monday, "7" is Sunday. null: closed. ["", ""]: open, hours not known.
 export type Hours = Record<string, [string, string] | null>;
 
+// One date that is different from the usual week.
+export type Holiday = {
+  closed?: boolean;
+  until?: string; // orders until this time
+  ordersOnly?: boolean; // takes orders but does not deliver
+  note?: string;
+};
+
 export type SupplierRow = {
   kind: "supplier";
   key: string;
   name: string;
   order: number;
   hours?: Hours;
+  holidays?: Record<string, Holiday>; // by date
   lead?: number; // minutes before closing when the reminder starts
   remind?: boolean;
   skip?: string; // the day marked as "nothing needed today"

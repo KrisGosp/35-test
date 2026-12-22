@@ -1,6 +1,6 @@
 // Opening hours in 24-hour format, and what they mean at a given moment.
 import type { Text } from "@/widgets/types";
-import { day } from "./format";
+import { addDays, day, shortDate } from "./format";
 import type { Order, Supplier } from "./types";
 
 export const WEEKDAYS: { short: Text; long: Text }[] = [
@@ -45,6 +45,76 @@ export function hasHours(supplier: Supplier) {
   return Object.values(supplier.hours ?? {}).some(Boolean);
 }
 
+// "2026-12-24" as a local date. Noon is safe on the days when the clock changes.
+const dateOf = (date: string) => new Date(`${date}T12:00:00`);
+const shiftDay = (date: string, days: number) => addDays(dateOf(date), days);
+
+// Closing at 00:00 or later means the end is on the next day.
+const endsNextDay = (hours: [string, string]) => hours[1] !== "" && minutes(hours[1]) <= minutes(hours[0] || "00:00");
+
+// A holiday comes before the usual hours of the week.
+function hoursOn(supplier: Supplier, date: string): [string, string] | null {
+  const holiday = supplier.holidays?.[date];
+  if (holiday) return holiday.closed ? null : ["", holiday.until ?? ""];
+  return supplier.hours?.[String(dateOf(date).getDay() || 7)] ?? null;
+}
+
+// Without opening hours every day is possible.
+function delivers(supplier: Supplier, date: string) {
+  if (!hasHours(supplier)) return !supplier.holidays?.[date]?.closed;
+  return hoursOn(supplier, date) !== null && !supplier.holidays?.[date]?.ordersOnly;
+}
+
+// An order comes with the next delivery, so its last day is the working day before that.
+function orderDay(supplier: Supplier, date: string) {
+  if (!hasHours(supplier)) return shiftDay(date, -1);
+  for (let back = 1; back < 15; back++) {
+    const before = shiftDay(date, -back);
+    if (hoursOn(supplier, before)) return before;
+  }
+  return "";
+}
+
+// Why nothing can come on this date: they do not deliver, or it is too late to order.
+export function deliveryProblem(supplier: Supplier, date: string, now: Date): Text | null {
+  const on = shortDate(date);
+  if (!delivers(supplier, date)) {
+    return { bg: `${supplier.name} не доставя на ${on}`, en: `${supplier.name} does not deliver on ${on}` };
+  }
+  const last = orderDay(supplier, date);
+  const hours = last ? hoursOn(supplier, last) : null;
+  if (!hours?.[1]) return null;
+  const end = new Date(`${endsNextDay(hours) ? shiftDay(last, 1) : last}T${hours[1]}:00`);
+  if (now < end) return null;
+  return {
+    bg: `Срокът за доставка на ${on} беше ${shortDate(last)} в ${hours[1]}`,
+    en: `Orders for ${on} closed on ${shortDate(last)} at ${hours[1]}`,
+  };
+}
+
+export function nextDelivery(supplier: Supplier, now: Date) {
+  let days = 1;
+  while (days < 20 && deliveryProblem(supplier, addDays(now, days), now)) days++;
+  return addDays(now, days);
+}
+
+export type LastOrder = { order: string; until: string; delivery: string; next: string };
+
+// The last chances to order before a holiday break, in the next two weeks.
+export function lastOrders(supplier: Supplier, now: Date): LastOrder[] {
+  const found: LastOrder[] = [];
+  for (let days = 1; days <= 15; days++) {
+    const delivery = addDays(now, days);
+    if (!supplier.holidays?.[shiftDay(delivery, 1)]?.closed || !delivers(supplier, delivery)) continue;
+    let gap = 1;
+    while (gap < 20 && !delivers(supplier, shiftDay(delivery, gap))) gap++;
+    const order = orderDay(supplier, delivery);
+    if (order < day(now) || deliveryProblem(supplier, delivery, now)) continue;
+    found.push({ order, until: hoursOn(supplier, order)?.[1] ?? "", delivery, next: shiftDay(delivery, gap) });
+  }
+  return found;
+}
+
 export type ShopStatus = {
   worksToday: boolean;
   from: string;
@@ -54,12 +124,11 @@ export type ShopStatus = {
   ordered: boolean;
   skipped: boolean;
   due: boolean; // time to check whether an order is needed
+  last?: LastOrder; // today is the last day to order before a holiday break
 };
 
 export function shopStatus(supplier: Supplier, orders: Order[], now: Date): ShopStatus {
-  const at = (date: Date) => supplier.hours?.[String(date.getDay() || 7)] ?? null;
-  // Closing at 00:00 or later means the end is on the next day.
-  const endsNextDay = (hours: [string, string]) => hours[1] !== "" && minutes(hours[1]) <= minutes(hours[0] || "00:00");
+  const at = (date: Date) => hoursOn(supplier, day(date));
 
   let minute = now.getHours() * 60 + now.getMinutes();
   let hours = at(now);
@@ -83,6 +152,7 @@ export function shopStatus(supplier: Supplier, orders: Order[], now: Date): Shop
   const [from, to] = hours;
   const left = to ? minutes(to) + (endsNextDay(hours) ? 24 * 60 : 0) - minute : Infinity;
   const lead = supplier.lead ?? DEFAULT_LEAD;
+  const last = lastOrders(supplier, now).find(({ order }) => order === day(now));
   return {
     worksToday: true,
     from,
@@ -91,7 +161,8 @@ export function shopStatus(supplier: Supplier, orders: Order[], now: Date): Shop
     early: from !== "" && minute < minutes(from),
     ordered,
     skipped,
-    due: !ordered && !skipped && supplier.remind !== false && left > 0 && left <= lead,
+    due: !ordered && !skipped && left > 0 && (last !== undefined || (supplier.remind !== false && left <= lead)),
+    last,
   };
 }
 
