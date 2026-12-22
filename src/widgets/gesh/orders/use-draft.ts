@@ -11,6 +11,9 @@ export type InvoiceDraft = {
   date: string;
   order: string;
   lines: InvoiceLine[];
+  newSupplier?: string; // name from a scanned invoice that is not in the list
+  view?: "goods"; // the short list for checking the delivery
+  extra?: string[]; // goods seen in the photos but not on the invoice
 };
 
 export type Draft = {

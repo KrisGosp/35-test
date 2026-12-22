@@ -27,7 +27,7 @@ export function checkLine(line: InvoiceLine, history: PricePoint[], invoice: str
   const notes: Note[] = [];
   const bad = (bg: string, en: string) => notes.push({ text: { bg, en }, level: "bad" });
 
-  if (line.qty == null || line.price == null) bad("Попълни количество и цена.", "Fill in the quantity and the price.");
+  if (line.qty == null || (line.price == null && !line.noPrice)) bad("Попълни количество и цена.", "Fill in the quantity and the price.");
 
   const before = previousPrice(history, invoice, date, line.unit);
   if (before && before.price > 0 && line.price != null) {

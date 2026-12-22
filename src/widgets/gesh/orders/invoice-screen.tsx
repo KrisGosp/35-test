@@ -4,15 +4,17 @@ import { useState } from "react";
 import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import { day, money, normalize, productCount, quantity, shortDate, unitName, unitPrice, UNITS } from "./format";
+import { GoodsScreen } from "./goods-screen";
 import { Icon, SupplierTile, Tile } from "./icons";
 import { checkLine, complaint, invoiceMissing, invoiceTotal, lineIncrease, lineMissing, lineTotal, previousPrice } from "./invoice-math";
 import { draftFromOrder } from "./order-screen";
+import { PhotoButtons, usePhotos } from "./photo-buttons";
+import { NEW, useSaveInvoice, withSupplier } from "./save-invoice";
+import { scanInvoice, scanProblem, useScanReady } from "./scan";
 import type { Invoice, InvoiceLine } from "./types";
 import { card, ConfirmButton, copyText, field, heading, Labelled, listRow, NumberInput, primary, Problem, Sheet, soft } from "./ui";
 import { changeDraft, useDraft, type InvoiceDraft } from "./use-draft";
 
-const MAX_BYTES = 9.5 * 1024; // the storage takes 10 KB per invoice
-const NEW = "new"; // id of an invoice that is not saved yet
 const emptyLine: InvoiceLine = { product: "", name: "", unit: "кг", qty: null, got: null, price: null };
 
 function changeInvoice(change: Partial<InvoiceDraft>) {
@@ -23,6 +25,7 @@ export function InvoiceScreen() {
   const { invoice } = useDraft();
   const [saved, setSaved] = useState<Invoice | null>(null);
 
+  if (invoice?.view === "goods") return <GoodsScreen draft={invoice} onSaved={setSaved} />;
   if (invoice) return <InvoiceForm draft={invoice} onSaved={setSaved} />;
   if (saved) return <SavedNotice invoice={saved} onNext={() => setSaved(null)} />;
   return <StartInvoice />;
@@ -32,14 +35,54 @@ function StartInvoice() {
   const { t } = useText();
   const { kitchen, now } = useOrders();
   const waiting = kitchen.orders.filter((order) => order.status === "sent");
+  const ready = useScanReady();
+  const source = usePhotos();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+
+  async function read() {
+    setBusy(true);
+    setFailure("");
+    try {
+      const invoice = await scanInvoice(source.photos, source.passcode, kitchen);
+      changeDraft({ invoice });
+      window.scrollTo({ top: 0 });
+    } catch (error) {
+      source.failed(error);
+      setFailure(t(scanProblem(error)));
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="grid gap-5">
+      {ready && (
+        <section className={`${card} grid justify-items-center gap-3 pt-7 text-center`}>
+          <Tile hue={150}>
+            <Icon name="camera" />
+          </Tile>
+          <h2 className={heading}>{t({ bg: "Снимай фактурата", en: "Take a photo of the invoice" })}</h2>
+          <p className="text-muted">
+            {t({
+              bg: "Отгоре, на светло и без сгъвки. После снимаш стоката и я сравнявам с фактурата.",
+              en: "From above, in good light, without folds. Then photos of the goods are compared with it.",
+            })}
+          </p>
+          <PhotoButtons
+            source={source}
+            label={t({ bg: "Снимай", en: "Take photo" })}
+            action={t({ bg: "Прочети фактурата", en: "Read the invoice" })}
+            busy={busy}
+            onScan={read}
+          />
+          <Problem>{failure}</Problem>
+        </section>
+      )}
       <section className={`${card} grid justify-items-center gap-3 pt-7 text-center`}>
         <Tile hue={150}>
           <Icon name="receipt" />
         </Tile>
-        <h2 className={heading}>{t({ bg: "Въведи фактура", en: "Enter an invoice" })}</h2>
+        <h2 className={heading}>{ready ? t({ bg: "Или я въведи на ръка", en: "Or enter it by hand" }) : t({ bg: "Въведи фактура", en: "Enter an invoice" })}</h2>
         <p className="text-muted">
           {t({
             bg: "Избери заявката, която е дошла, и попълни цените и какво си претеглил. Разликите се показват веднага.",
@@ -92,8 +135,7 @@ function StartInvoice() {
 function InvoiceForm({ draft, onSaved }: { draft: InvoiceDraft; onSaved: (invoice: Invoice) => void }) {
   const { t } = useText();
   const { kitchen } = useOrders();
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState("");
+  const { save, saving, problem } = useSaveInvoice(draft, onSaved);
 
   const id = draft.id ?? NEW;
   const supplier = kitchen.supplier(draft.supplier);
@@ -108,7 +150,7 @@ function InvoiceForm({ draft, onSaved }: { draft: InvoiceDraft; onSaved: (invoic
     0,
   );
   const absent = order?.lines.filter((item) => !draft.lines.some((line) => line.product === item.product)) ?? [];
-  const unfinished = draft.lines.filter((line) => line.name.trim() && (line.qty == null || line.price == null)).length;
+  const unfinished = draft.lines.filter((line) => line.name.trim() && (line.qty == null || (line.price == null && !line.noPrice))).length;
   const duplicate = kitchen.invoices.find(
     (item) => item.id !== draft.id && item.supplier === draft.supplier && draft.number && normalize(item.number) === normalize(draft.number),
   );
@@ -122,7 +164,9 @@ function InvoiceForm({ draft, onSaved }: { draft: InvoiceDraft; onSaved: (invoic
   ].filter((text) => typeof text === "string");
 
   function changeLine(index: number, change: Partial<InvoiceLine>) {
-    changeInvoice({ lines: draft.lines.map((line, at) => (at === index ? { ...line, ...change } : line)) });
+    // A changed quantity has to be compared again.
+    const checked = "qty" in change || "got" in change ? { check: undefined } : {};
+    changeInvoice({ lines: draft.lines.map((line, at) => (at === index ? { ...line, ...change, ...checked } : line)) });
   }
 
   // Typing the name of a known product connects the line with its price history.
@@ -131,35 +175,14 @@ function InvoiceForm({ draft, onSaved }: { draft: InvoiceDraft; onSaved: (invoic
     changeLine(index, product ? { name, product: product.id, unit: product.unit } : { name, product: "" });
   }
 
-  async function save() {
-    if (!supplier) return setProblem(t({ bg: "Избери фирма.", en: "Choose a supplier." }));
-    const lines = draft.lines.filter((line) => line.name.trim()).map((line) => ({ ...line, name: line.name.trim(), got: line.got ?? line.qty }));
-    if (!lines.length) return setProblem(t({ bg: "Добави поне един ред.", en: "Add at least one line." }));
-
-    const invoice = {
-      supplier: supplier.key,
-      supplierName: supplier.name,
-      number: draft.number.trim(),
-      date: draft.date,
-      order: draft.order,
-      lines,
-    };
-    if (new TextEncoder().encode(JSON.stringify(invoice)).length > MAX_BYTES) {
-      return setProblem(t({ bg: "Фактурата е твърде дълга. Раздели я на две.", en: "The invoice is too long. Split it in two." }));
-    }
-    setSaving(true);
-    setProblem("");
-    let saved = await kitchen.saveInvoice(invoice, draft.id);
-    if (saved && order?.status === "sent") saved = await kitchen.updateOrder(order.id, { status: "received" });
-    setSaving(false);
-    if (!saved) return setProblem(t({ bg: "Фактурата не се запази. Опитай пак.", en: "The invoice was not saved. Try again." }));
-    onSaved({ ...invoice, id });
-    changeDraft({ invoice: null });
-    window.scrollTo({ top: 0 });
-  }
-
   return (
     <div className="grid gap-4">
+      {draft.lines.some((line) => line.printed) && (
+        <button type="button" className={soft} onClick={() => changeInvoice({ view: "goods" })}>
+          <Icon name="camera" />
+          {t({ bg: "Към стоката", en: "Back to the goods" })}
+        </button>
+      )}
       <h2 className={heading}>{t({ bg: "Провери и запази", en: "Check and save" })}</h2>
       <div role="status" className="grid gap-2 rounded-3xl bg-[light-dark(#0b5a53,#12403b)] p-5 text-white">
         <p className="text-4xl font-extrabold">{money(total)}</p>
@@ -179,18 +202,11 @@ function InvoiceForm({ draft, onSaved }: { draft: InvoiceDraft; onSaved: (invoic
           <select
             value={draft.supplier}
             onChange={(event) =>
-              changeInvoice({
-                supplier: event.target.value,
-                order: "",
-                lines: draft.lines.map((line) => ({
-                  ...line,
-                  product: kitchen.productsOf(event.target.value).find((item) => normalize(item.name) === normalize(line.name))?.id ?? "",
-                })),
-              })
+              changeInvoice(withSupplier(draft, event.target.value, kitchen))
             }
             className={field}
           >
-            {!supplier && <option value={draft.supplier}>{t({ bg: "Избери", en: "Choose" })}</option>}
+            {!supplier && <option value={draft.supplier}>{draft.newSupplier || t({ bg: "Избери", en: "Choose" })}</option>}
             {kitchen.suppliers.map((item) => (
               <option key={item.key} value={item.key}>
                 {item.name}
