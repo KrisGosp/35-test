@@ -1,4 +1,5 @@
 import type { Widget } from "../types";
+import { Orders } from "./orders";
 import { PrepList } from "./prep-list";
 
 export const geshWidgets: Widget[] = [
@@ -10,5 +11,14 @@ export const geshWidgets: Widget[] = [
       en: "What needs to be prepared before service",
     },
     Component: PrepList,
+  },
+  {
+    slug: "orders",
+    name: { bg: "Заявки и фактури", en: "Orders and invoices" },
+    description: {
+      bg: "Заявки към фирмите, проверка на фактури и история на цените",
+      en: "Orders to suppliers, invoice checks and price history",
+    },
+    Component: Orders,
   },
 ];
