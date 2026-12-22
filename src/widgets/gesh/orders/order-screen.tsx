@@ -541,6 +541,17 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       ))}
+      {carts.length > 0 && !saving && (
+        <ConfirmButton
+          onConfirm={() => {
+            changeDraft({ quantities: {}, messages: {} });
+            notify(t({ bg: "Количката е празна.", en: "The cart is empty." }));
+            onClose();
+          }}
+        >
+          {t({ bg: "Изпразни количката", en: "Empty the cart" })}
+        </ConfirmButton>
+      )}
       {!carts.length && (
         <button
           type="button"
