@@ -1,5 +1,7 @@
 // What the widget saves. Every row is one item in the shared widget storage
 // (at most 10 KB each), and `kind` says which of the four shapes it has.
+import type { Text } from "@/widgets/types";
+
 export type ProductId = `p:${string}`;
 
 export type Product = {
@@ -56,6 +58,12 @@ export type InvoiceLine = {
   qty: number | null; // on the invoice
   got: number | null; // really delivered
   price: number | null; // per unit, without VAT
+  // Only while a scanned invoice is being checked. These are not saved.
+  printed?: string; // the name on the paper
+  packs?: number | null; // packages to be seen, for goods sold by weight
+  service?: boolean; // transport and similar, not goods
+  noPrice?: boolean; // the document has no price for this line
+  check?: { state: "ok" | "no" | "weigh"; why: Text; byHand?: boolean };
 };
 
 export type InvoiceRow = {

@@ -168,6 +168,8 @@ Create the tables with `drizzle-kit push`. No migration files yet.
 | `POST /api/images` | Form with `name`, `image` and `thumb` (JPEG), returns the saved image |
 | `GET /api/images/[id]` | The JPEG itself; `?size=thumb` gives the small one |
 | `DELETE /api/images/[id]` | Deletes an image |
+| `GET /api/scan` | `{ ready }`: whether photo reading is set up |
+| `POST /api/scan` | Form with `passcode`, `context` and `image` files, returns what Claude read |
 
 `[widget]` in the URL is `owner--slug` (`gesh--prep-list`) and is stored as `owner/slug`.
 
@@ -314,6 +316,7 @@ This must come after the first push, because there is no app to deploy from an e
 
 1. In Vercel, choose **Add New > Project** and import `KrisGosp/35-test`.
 2. Before deploying, add the environment variable `DATABASE_URL` with the Neon string.
+   For photo reading, also add `CLAUDE_API_KEY` and `SCAN_PASSCODE` (a passcode you choose, at least 10 characters). Redeploy after adding them. **Why here:** the site cannot read GitHub secrets. `CLAUDE_MODEL` is optional and changes the model.
 3. Press **Deploy**, then send Gesh the live address.
 
 ### Part D: Check the connection
