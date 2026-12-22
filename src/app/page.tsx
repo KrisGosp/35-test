@@ -22,6 +22,15 @@ export default async function HomePage() {
         ))}
       </div>
       <Link
+        href="/changes"
+        className="mt-4 block rounded-2xl border border-line bg-surface p-5 hover:border-accent"
+      >
+        <span className="block text-lg font-semibold">{t({ bg: "Какво ново", en: "What's new" })}</span>
+        <span className="mt-1 block text-muted">
+          {t({ bg: "Най-важните промени в приложението", en: "The most important changes in the app" })}
+        </span>
+      </Link>
+      <Link
         href="/images"
         className="mt-4 block rounded-2xl border border-line bg-surface p-5 hover:border-accent"
       >

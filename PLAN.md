@@ -91,6 +91,7 @@ Local development and the live site share the same database. **Why:** there is n
 - **`/`** has two large buttons: **Kris** and **Gesh**.
 - **`/kris`, `/gesh`** list that person's widgets, or show an empty state.
 - **`/kris/[slug]`, `/gesh/[slug]`** show one widget with a back link. Unknown addresses return a 404.
+- **`/changes`** is the board with the most important changes: anyone can add or delete an entry. It is saved in `widget_items` as `shared/changes`, so it needs no table of its own.
 - **`/images`** is the shared image library: take a photo, choose files, open or delete an image.
 - **Header:** app name (links home) and the BG/EN switch.
 - **Chat on desktop (1024px and up):** always visible in a 340px column on the right, with its own scroll.
@@ -173,7 +174,7 @@ Create the tables with `drizzle-kit push`. No migration files yet.
 Basic protection, because the site is open:
 
 - Validate input with Zod: trim text, reject empty or too-long values, and limit item `data` to 10 KB.
-- Reject widget names that are not in the registry.
+- Reject widget names that are not in the registry, except the shared pages listed in `src/lib/item-request.ts`.
 - Allow at most 30 new messages and 60 new items per minute across the site (return 429).
 - PATCH and DELETE must match both the id and the widget.
 - Render messages as plain text and set `noindex` in metadata.
