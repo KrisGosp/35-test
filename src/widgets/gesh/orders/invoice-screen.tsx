@@ -35,7 +35,8 @@ function StartInvoice() {
   const { t } = useText();
   const { kitchen, now } = useOrders();
   const waiting = kitchen.orders.filter((order) => order.status === "sent");
-  const ready = useScanReady();
+  const scan = useScanReady();
+  const ready = scan === "on" || scan === "passcode";
   const source = usePhotos();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");

@@ -316,7 +316,7 @@ This must come after the first push, because there is no app to deploy from an e
 
 1. In Vercel, choose **Add New > Project** and import `KrisGosp/35-test`.
 2. Before deploying, add the environment variable `DATABASE_URL` with the Neon string.
-   For photo reading, also add `CLAUDE_API_KEY` and `SCAN_PASSCODE` (a passcode you choose, at least 10 characters). Redeploy after adding them. **Why here:** the site cannot read GitHub secrets. `CLAUDE_MODEL` is optional and changes the model.
+   For photo reading, also add `CLAUDE_API_KEY` and redeploy. `SCAN_PASSCODE` is optional and asks for a passcode. Scans are limited to 6 per minute and 100 per day for the whole site. **Why here:** the site cannot read GitHub secrets. `CLAUDE_MODEL` is optional and changes the model.
 3. Press **Deploy**, then send Gesh the live address.
 
 ### Part D: Check the connection
