@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Manrope } from "next/font/google";
 import Link from "next/link";
+import { Chat } from "@/components/chat/chat";
 import { LanguageSwitch } from "@/components/language-switch";
 import { LangProvider } from "@/lib/i18n";
 import { getText } from "@/lib/server-lang";
@@ -19,6 +20,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: "#0f766e",
+  interactiveWidget: "resizes-content", // keeps the chat box above the phone keyboard
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
@@ -34,7 +36,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             </Link>
             <LanguageSwitch />
           </header>
-          <main className="mx-auto max-w-3xl px-4 pt-6 pb-28">{children}</main>
+          <div className="lg:mr-[340px]">
+            <main className="mx-auto max-w-3xl px-4 pt-6 pb-28">{children}</main>
+          </div>
+          <Chat />
         </LangProvider>
       </body>
     </html>
