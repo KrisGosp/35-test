@@ -44,6 +44,7 @@ export type OrderRow = {
   due: string;
   made: string;
   note: string;
+  text?: string; // the message, when it was changed by hand
   status: "sent" | "received";
   lines: OrderLine[];
 };

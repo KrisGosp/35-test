@@ -407,9 +407,13 @@ function WriteOrder({ supplier, onDone }: { supplier: string; onDone: (supplier:
 }
 
 // The message is in Bulgarian because it goes to the supplier.
-function orderText(order: Pick<OrderRow, "due" | "lines" | "note">) {
+const GREETING = "Добър вечер моля за:";
+const MAX_MESSAGE = 2000;
+
+function orderText(order: Pick<OrderRow, "lines" | "note" | "text">) {
+  if (order.text) return order.text;
   const lines = order.lines.map((line) => `${line.name} – ${quantity(line.qty)} ${line.unit}`).join("\n");
-  return `Заявка за ${shortDate(order.due)}${order.due.slice(0, 4)}\n\n${lines}${order.note ? `\n\n${order.note}` : ""}`;
+  return `${GREETING}\n\n${lines}${order.note ? `\n\n${order.note}` : ""}`;
 }
 
 const preview = "rounded-2xl bg-background p-4 break-words whitespace-pre-wrap select-text";
@@ -420,30 +424,39 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
   const { kitchen, now, notify } = useOrders();
   const carts = useCarts();
   const [due, setDue] = useState(() => addDays(now, 1));
-  const [notes, setNotes] = useState<Record<string, string>>({});
+  const { messages } = useDraft();
   const [done, setDone] = useState<{ key: string; name: string; text: string }[]>([]);
   const [saving, setSaving] = useState("");
   const [problem, setProblem] = useState("");
 
-  const order = ({ supplier, lines }: Cart) => ({
+  const order = ({ lines }: Cart) => ({
     due,
-    note: (notes[supplier.key] ?? "").trim(),
+    note: "",
     lines: lines.map(({ product, qty }) => ({ product: product.id, name: product.name, unit: product.unit, qty })),
   });
+  // A changed message is used only while the products are the same. Otherwise it would miss the new ones.
+  const message = (cart: Cart) => {
+    const base = orderText(order(cart));
+    const changed = messages[cart.supplier.key];
+    return { base, text: changed?.from === base ? changed.text : base, outdated: changed !== undefined && changed.from !== base };
+  };
   const copyMessage = (copied: boolean) =>
     copied ? t({ bg: "Копирано. Постави го във Viber.", en: "Copied. Paste it in Viber." }) : t({ bg: "Не се копира. Маркирай текста.", en: "Not copied. Select the text." });
 
   async function send(cart: Cart) {
     const { supplier } = cart;
-    const text = orderText(order(cart));
+    const { base, text } = message(cart);
     setSaving(supplier.key);
     setProblem("");
     const copied = await copyText(text);
-    const saved = await kitchen.addOrder({ ...order(cart), supplier: supplier.key, supplierName: supplier.name, made: day(now), status: "sent" });
+    // An item can hold 10 KB. A very long order is saved without the changed text.
+    const fits = new Blob([JSON.stringify(order(cart)), text]).size < 9000;
+    const saved = await kitchen.addOrder({ ...order(cart), ...(text !== base && fits ? { text } : {}), supplier: supplier.key, supplierName: supplier.name, made: day(now), status: "sent" });
     setSaving("");
     if (!saved) return setProblem(t({ bg: `Заявката към ${supplier.name} не се запази. Опитай пак.`, en: `The order to ${supplier.name} was not saved. Try again.` }));
     setDone((list) => [...list, { key: `${supplier.key}-${list.length}`, name: supplier.name, text }]);
-    changeDraft(({ quantities }) => ({ quantities: Object.fromEntries(Object.entries(quantities).filter(([key]) => key !== supplier.key)) }));
+    const without = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== supplier.key));
+    changeDraft((draft) => ({ quantities: without(draft.quantities), messages: without(draft.messages) }));
     notify(copyMessage(copied));
   }
 
@@ -453,11 +466,11 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
         <>
           <p className="text-muted">
             {t({
-              bg: "Копирай съобщението за всяка фирма и го постави в групата ѝ. Заявката се записва сама.",
-              en: "Copy the message for each supplier and paste it in their group. The order is saved too.",
+              bg: "Можеш да пишеш направо в съобщението. Копирай го и го постави в групата на фирмата. Заявката се записва сама.",
+              en: "You can type in the message. Copy it and paste it in the supplier's group. The order is saved too.",
             })}
           </p>
-          <Labelled label={t({ bg: "За дата", en: "For date" })}>
+          <Labelled label={t({ bg: "Доставка на (не се пише в съобщението)", en: "Delivery date (not in the message)" })}>
             <input type="date" value={due} onChange={(event) => setDue(event.target.value || addDays(now, 1))} className={field} />
           </Labelled>
         </>
@@ -468,6 +481,7 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
 
       {carts.map((cart) => {
         const { key, name } = cart.supplier;
+        const { base, text, outdated } = message(cart);
         return (
           <section key={key} aria-label={name} className="grid gap-3 border-t border-line pt-4">
             <div className="flex items-center gap-3">
@@ -484,16 +498,31 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
                 {t({ bg: "Промени", en: "Edit" })}
               </button>
             </div>
-            <p className={preview}>{orderText(order(cart))}</p>
-            <input
-              value={notes[key] ?? ""}
-              onChange={(event) => setNotes({ ...notes, [key]: event.target.value })}
-              maxLength={200}
-              aria-label={`${t({ bg: "Бележка", en: "Note" })}: ${name}`}
-              placeholder={t({ bg: "Бележка (по желание)", en: "Note (optional)" })}
-              className={field}
+            <textarea
+              value={text}
+              onChange={(event) => {
+                const typed = event.target.value;
+                changeDraft((draft) => ({ messages: { ...draft.messages, [key]: { text: typed, from: base } } }));
+              }}
+              maxLength={Math.max(MAX_MESSAGE, base.length)}
+              aria-label={`${t({ bg: "Съобщение", en: "Message" })}: ${name}`}
+              className={`${field} field-sizing-content min-h-40 leading-relaxed`}
             />
-            <button type="button" className={primary} disabled={saving !== ""} onClick={() => send(cart)}>
+            {outdated && (
+              <p className="text-sm text-muted">
+                {t({ bg: "Продуктите са променени, затова съобщението е написано наново.", en: "The products changed, so the message is written again." })}
+              </p>
+            )}
+            {text !== base && (
+              <button
+                type="button"
+                className="min-h-11 justify-self-start font-semibold text-accent"
+                onClick={() => changeDraft((draft) => ({ messages: { ...draft.messages, [key]: { text: base, from: base } } }))}
+              >
+                {t({ bg: "Върни готовия текст", en: "Restore the text" })}
+              </button>
+            )}
+            <button type="button" className={primary} disabled={saving !== "" || !text.trim()} onClick={() => send(cart)}>
               {t({ bg: `Копирай за ${name}`, en: `Copy for ${name}` })}
             </button>
           </section>

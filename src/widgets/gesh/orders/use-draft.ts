@@ -17,11 +17,12 @@ export type Draft = {
   tab: Tab;
   supplier: string; // "" shows the products of all suppliers
   quantities: Record<string, Record<ProductId, number>>; // by supplier
+  messages: Record<string, { text: string; from: string }>; // by supplier: the changed message and the one it came from
   invoice: InvoiceDraft | null;
 };
 
 const KEY = "gesh.orders";
-const EMPTY: Draft = { tab: "today", supplier: "", quantities: {}, invoice: null };
+const EMPTY: Draft = { tab: "today", supplier: "", quantities: {}, messages: {}, invoice: null };
 const listeners = new Set<() => void>();
 let current: Draft | undefined;
 
