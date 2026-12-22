@@ -1,0 +1,480 @@
+"use client";
+
+import { useState, type KeyboardEvent } from "react";
+import { useText } from "@/lib/i18n";
+import { useOrders } from "./context";
+import {
+  addDays, day, money, normalize, parseEntry, productCount, quantity, round, shortDate, unitName, unitPrice,
+} from "./format";
+import { shopStatus, statusText } from "./hours";
+import { GroupTile, Icon, SupplierTile } from "./icons";
+import { PriorityLabel } from "./priority";
+import type { CatalogProduct, Order, OrderRow, ProductId } from "./types";
+import { card, ConfirmButton, copyText, field, heading, Labelled, NumberInput, primary, Problem, Sheet, soft } from "./ui";
+import { changeDraft, setQuantity, useDraft } from "./use-draft";
+import { byPriority } from "./use-kitchen";
+
+const chip = "inline-flex min-h-12 shrink-0 items-center gap-2 rounded-full py-2 pr-4 pl-2.5 font-semibold shadow-sm";
+
+function useCurrentSupplier() {
+  const { kitchen } = useOrders();
+  const draft = useDraft();
+  return kitchen.supplier(draft.supplier) ?? kitchen.suppliers[0];
+}
+
+export function OrderScreen() {
+  const { t } = useText();
+  const { kitchen, now, openSheet } = useOrders();
+  const { quantities } = useDraft();
+  const supplier = useCurrentSupplier();
+  const [query, setQuery] = useState("");
+  const [writing, setWriting] = useState(false);
+
+  const search = normalize(query);
+  // How many products are in each unfinished order. Deleted products do not count.
+  const counts = new Map(
+    kitchen.suppliers.map(({ key }) => [key, Object.keys(quantities[key] ?? {}).filter((id) => kitchen.products.has(id as ProductId)).length]),
+  );
+
+  if (!supplier) {
+    return (
+      <div className={`${card} grid justify-items-start gap-3`}>
+        <h2 className={heading}>{t({ bg: "Още няма фирми", en: "No suppliers yet" })}</h2>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={soft} onClick={() => openSheet({ type: "import" })}>
+            {t({ bg: "Постави списък", en: "Paste a list" })}
+          </button>
+          <button type="button" className={soft} onClick={() => openSheet({ type: "supplier" })}>
+            {t({ bg: "Нова фирма", en: "New supplier" })}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const own = kitchen.productsOf(supplier.key);
+  const matches = (product: CatalogProduct) => normalize(product.name).includes(search);
+  // A search looks in every supplier, the chosen one first.
+  const groups: { title: string; supplier?: string; products: CatalogProduct[] }[] = search
+    ? [supplier, ...kitchen.suppliers.filter((item) => item.key !== supplier.key)]
+        .map((item) => ({ title: item.name, supplier: item.name, products: kitchen.productsOf(item.key).filter(matches) }))
+        .filter(({ products }) => products.length)
+    : [...new Set(own.map((product) => product.group))].map((title) => ({ title, products: own.filter((product) => product.group === title) }));
+
+  const entry = parseEntry(query);
+  const isNew = search !== "" && !own.some((product) => normalize(product.name) === search || normalize(product.name) === normalize(entry.name));
+  const last = kitchen.orders.find((order) => order.supplier === supplier.key);
+
+  const repeat = (order: Order) => {
+    for (const line of order.lines) if (kitchen.products.has(line.product)) setQuantity(supplier.key, line.product, line.qty);
+  };
+
+  // Enter goes to the next product, so a whole list can be typed without the mouse.
+  function nextField(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement)) return;
+    const inputs = [...event.currentTarget.querySelectorAll("input")];
+    const next = inputs[inputs.indexOf(event.target) + 1];
+    if (next) next.focus();
+    else event.target.blur();
+  }
+
+  return (
+    <div className="grid gap-4">
+      <div className="relative">
+        <Icon name="search" className="pointer-events-none absolute top-3.5 left-4 size-6 text-muted" />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t({ bg: "Търси във всички фирми", en: "Search all suppliers" })}
+          aria-label={t({ bg: "Търси във всички фирми", en: "Search all suppliers" })}
+          className="min-h-13 w-full rounded-2xl bg-surface pr-4 pl-13 text-base shadow-sm placeholder:text-muted"
+        />
+      </div>
+
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:px-0">
+        {kitchen.suppliers.map((item) => {
+          const chosen = item.key === supplier.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              aria-pressed={chosen}
+              onClick={() => {
+                setQuery("");
+                changeDraft({ supplier: item.key });
+              }}
+              className={`${chip} ${chosen ? "bg-foreground text-background" : "bg-surface"}`}
+            >
+              <SupplierTile name={item.name} small />
+              {item.name}
+              {counts.get(item.key)! > 0 && (
+                <span className="rounded-full bg-accent px-2 text-sm font-bold text-on-accent">{counts.get(item.key)}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <button type="button" onClick={() => openSheet({ type: "supplier", id: supplier.id })} className="flex min-h-12 items-center gap-3 text-left">
+        <SupplierTile name={supplier.name} />
+        <span className="min-w-0 flex-1">
+          <b className="block text-xl leading-tight break-words">{supplier.name}</b>
+          <span className="text-sm text-muted">{t(statusText(supplier, shopStatus(supplier, kitchen.orders, now)))}</span>
+        </span>
+        <Icon name="right" className="size-4 text-muted" />
+      </button>
+
+      <div className="flex gap-2">
+        <button type="button" className={`${soft} flex-auto gap-1.5! px-1! text-[15px]`} onClick={() => openSheet({ type: "product" })}>
+          <Icon name="plus" />
+          {t({ bg: "Продукт", en: "Product" })}
+        </button>
+        <button type="button" className={`${soft} flex-auto gap-1.5! px-1! text-[15px]`} onClick={() => openSheet({ type: "suppliers" })}>
+          <Icon name="store" />
+          {t({ bg: "Фирми", en: "Suppliers" })}
+        </button>
+        <button type="button" aria-expanded={writing} className={`${soft} flex-auto gap-1.5! px-1! text-[15px]`} onClick={() => setWriting(!writing)}>
+          <Icon name="mic" />
+          {t({ bg: "Диктувай", en: "Dictate" })}
+        </button>
+      </div>
+      {writing && <WriteOrder supplier={supplier.key} onDone={(key) => changeDraft({ supplier: key })} />}
+
+      {isNew && (
+        <button
+          type="button"
+          className={soft}
+          onClick={() => openSheet({ type: "product", name: entry.name, unit: entry.unit, qty: entry.qty })}
+        >
+          {t({ bg: `Добави „${entry.name}“ към ${supplier.name}`, en: `Add “${entry.name}” to ${supplier.name}` })}
+        </button>
+      )}
+      {!search && last && !counts.get(supplier.key) && (
+        <button type="button" className={soft} onClick={() => repeat(last)}>
+          <Icon name="repeat" />
+          {t({ bg: "Повтори заявката от", en: "Repeat the order from" })} {shortDate(last.made)}
+        </button>
+      )}
+
+      <div onKeyDown={nextField} className="grid gap-4">
+        {groups.map(({ title, supplier: name, products }) => (
+          <section key={title} className={`${card} pb-1`}>
+            <h3 className="flex items-center gap-3 pb-2 text-lg font-bold">
+              {name ? <SupplierTile name={name} /> : <GroupTile group={title} />}
+              <span className="min-w-0 flex-1 break-words">{title || t({ bg: "Други", en: "Other" })}</span>
+              <span className="text-sm font-medium text-muted">{products.length}</span>
+            </h3>
+            {products.map((product) => (
+              <ProductRow key={product.id} product={product} />
+            ))}
+          </section>
+        ))}
+        {!search && !own.length && (
+          <p className={`${card} text-muted`}>
+            {t({ bg: `Още няма продукти от ${supplier.name}. Добави ги с „Продукт“.`, en: `No products from ${supplier.name} yet. Use “Product” to add them.` })}
+          </p>
+        )}
+      </div>
+
+      {counts.get(supplier.key)! > 0 && <OrderBar count={counts.get(supplier.key)!} />}
+    </div>
+  );
+}
+
+function ProductRow({ product }: { product: CatalogProduct }) {
+  const { t, lang } = useText();
+  const { kitchen, openSheet } = useOrders();
+  const { quantities } = useDraft();
+  const qty = quantities[product.supplier]?.[product.id];
+  const price = kitchen.lastPrice(product);
+  const elsewhere = kitchen
+    .sameProduct(product.name)
+    .filter((other) => other.supplier !== product.supplier && quantities[other.supplier]?.[other.id])
+    .map((other) => kitchen.supplier(other.supplier)?.name);
+
+  function change(value: number | null) {
+    changeDraft({ supplier: product.supplier });
+    setQuantity(product.supplier, product.id, value);
+  }
+  const step = "grid size-10.5 place-items-center rounded-full text-2xl leading-none";
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-2.5">
+      <div className="min-w-0">
+        <button
+          type="button"
+          onClick={() => openSheet({ type: "product", id: product.id })}
+          className="min-h-7 text-left leading-snug font-semibold break-words"
+        >
+          {product.name}
+        </button>
+        <p className="text-sm text-muted">
+          {price && `${unitPrice(price.price)} / `}
+          {unitName(product.unit, lang)}
+          {elsewhere.length > 0 && (
+            <span className="font-bold text-danger">
+              , {t({ bg: "вече е в заявката към", en: "already in the order to" })} {elsewhere.join(", ")}
+            </span>
+          )}
+        </p>
+        <PriorityLabel product={product} />
+      </div>
+      <div className={`flex rounded-full p-1 ${qty ? "bg-accent-soft text-accent" : "bg-background text-muted"}`}>
+        <button
+          type="button"
+          aria-label={`${t({ bg: "По-малко", en: "Less" })}: ${product.name}`}
+          onClick={() => change(Math.max(0, round((qty ?? 0) - 1, 3)))}
+          className={step}
+        >
+          −
+        </button>
+        <NumberInput
+          value={qty}
+          onChange={change}
+          label={`${t({ bg: "Количество", en: "Quantity" })}: ${product.name}`}
+          placeholder="0"
+          className="w-12 bg-transparent text-center text-[17px] font-bold text-foreground placeholder:text-muted"
+        />
+        <button
+          type="button"
+          aria-label={`${t({ bg: "Повече", en: "More" })}: ${product.name}`}
+          onClick={() => change(round((qty ?? 0) + 1, 3))}
+          className={`${step} ${qty ? "bg-accent text-on-accent" : "bg-surface text-accent"}`}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function useOrderLines() {
+  const { kitchen } = useOrders();
+  const { quantities } = useDraft();
+  const supplier = useCurrentSupplier();
+  const lines = Object.entries(supplier ? (quantities[supplier.key] ?? {}) : {}).flatMap(([id, qty]) => {
+    const product = kitchen.products.get(id as ProductId);
+    return product ? [{ product, qty }] : [];
+  });
+  return lines.sort((a, b) => a.product.order - b.product.order);
+}
+
+// Leaves room on the right for the round chat button on a phone.
+function OrderBar({ count }: { count: number }) {
+  const { t } = useText();
+  const { kitchen, openSheet } = useOrders();
+  const supplier = useCurrentSupplier();
+  const total = useOrderLines().reduce((sum, { product, qty }) => sum + (kitchen.lastPrice(product)?.price ?? 0) * qty, 0);
+
+  return (
+    <div className="sticky bottom-4 z-[5] flex min-h-16 items-center gap-3 rounded-3xl bg-foreground p-2 pl-5 text-background shadow-xl max-lg:mr-20">
+      <p className="min-w-0 flex-1 text-sm">
+        <b className="block truncate text-base">{supplier?.name}</b>
+        {t(productCount(count))}
+        {total > 0 && `, ${t({ bg: "около", en: "about" })} ${money(total)}`}
+      </p>
+      <button type="button" className={primary} onClick={() => openSheet({ type: "send" })}>
+        {t({ bg: "Готово", en: "Done" })}
+      </button>
+    </div>
+  );
+}
+
+// One text for the whole order. The phone keyboard has a microphone for dictation.
+function WriteOrder({ supplier, onDone }: { supplier: string; onDone: (supplier: string) => void }) {
+  const { t } = useText();
+  const { kitchen } = useOrders();
+  const [text, setText] = useState("");
+  const [result, setResult] = useState("");
+
+  function find(name: string) {
+    const wanted = normalize(name);
+    // The first choice of supplier wins, then the one on the screen.
+    const all = [...kitchen.products.values()].sort(
+      (a, b) => byPriority(a, b) || Number(b.supplier === supplier) - Number(a.supplier === supplier),
+    );
+    const similar = all.filter((product) => normalize(product.name).startsWith(wanted));
+    return all.find((product) => normalize(product.name) === wanted) ?? (new Set(similar.map((product) => normalize(product.name))).size === 1 ? similar[0] : undefined);
+  }
+
+  function distribute() {
+    const unknown: string[] = [];
+    const found: CatalogProduct[] = [];
+    // A comma between digits is a decimal comma, not a separator.
+    for (const part of text.split(/[\n;]+|,(?!\d)/).filter((item) => item.trim())) {
+      const { name, qty } = parseEntry(part);
+      const product = find(name);
+      if (product && qty !== 0) {
+        setQuantity(product.supplier, product.id, qty ?? 1);
+        found.push(product);
+      } else unknown.push(part.trim());
+    }
+    const names = [...new Set(found.map((product) => kitchen.supplier(product.supplier)?.name))].join(", ");
+    setText(unknown.join("\n"));
+    setResult(
+      [
+        found.length ? t({ bg: `Добавени ${found.length}: ${names}.`, en: `Added ${found.length}: ${names}.` }) : "",
+        unknown.length ? t({ bg: "Останалите не ги намерих в списъка.", en: "The rest are not in the list." }) : "",
+      ].join(" "),
+    );
+    if (found.length) onDone(found[0].supplier);
+  }
+
+  return (
+    <div className={`${card} grid gap-3`}>
+      <textarea
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        rows={3}
+        maxLength={2000}
+        aria-label={t({ bg: "Цялата заявка", en: "The whole order" })}
+        placeholder={t({ bg: "домати 6 кг, лимони 2 кг, сметана 12 бр", en: "tomatoes 6 kg, lemons 2 kg" })}
+        className={field}
+      />
+      <button type="button" className={primary} disabled={!text.trim()} onClick={distribute}>
+        {t({ bg: "Разпредели по фирми", en: "Sort by supplier" })}
+      </button>
+      <p role="status" className="text-sm text-muted">
+        {result || t({ bg: "Пиши или ползвай микрофона на клавиатурата.", en: "Type, or use the microphone on the keyboard." })}
+      </p>
+    </div>
+  );
+}
+
+// The message is in Bulgarian because it goes to the supplier.
+function orderText(order: Pick<OrderRow, "due" | "lines" | "note">) {
+  const lines = order.lines.map((line) => `${line.name} – ${quantity(line.qty)} ${line.unit}`).join("\n");
+  return `Заявка за ${shortDate(order.due)}${order.due.slice(0, 4)}\n\n${lines}${order.note ? `\n\n${order.note}` : ""}`;
+}
+
+const preview = "rounded-2xl bg-background p-4 break-words whitespace-pre-wrap select-text";
+
+export function SendSheet({ onClose }: { onClose: () => void }) {
+  const { t } = useText();
+  const { kitchen, now, notify } = useOrders();
+  const { quantities } = useDraft();
+  const supplier = useCurrentSupplier();
+  const orderLines = useOrderLines();
+  const [due, setDue] = useState(() => addDays(now, 1));
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
+  if (!supplier) return null;
+
+  const lines = orderLines.map(({ product, qty }) => ({ product: product.id, name: product.name, unit: product.unit, qty }));
+  const order = { due, note: note.trim(), lines };
+
+  const send = async () => {
+    setSaving(true);
+    const copied = await copyText(orderText(order));
+    const saved = await kitchen.addOrder({ ...order, supplier: supplier.key, supplierName: supplier.name, made: day(now), status: "sent" });
+    setSaving(false);
+    if (!saved) {
+      setProblem(t({ bg: "Заявката не се запази. Опитай пак.", en: "The order was not saved. Try again." }));
+      return;
+    }
+    const rest = Object.fromEntries(Object.entries(quantities).filter(([key]) => key !== supplier.key));
+    const next = kitchen.suppliers.find(({ key }) => Object.keys(rest[key] ?? {}).some((id) => kitchen.products.has(id as ProductId)));
+    changeDraft({ quantities: rest, ...(next ? { supplier: next.key } : { tab: "today" }) });
+    notify(
+      [
+        copied
+          ? t({ bg: "Копирана и записана.", en: "Copied and saved." })
+          : t({ bg: "Записана. Копирай я от „Днес“.", en: "Saved. Copy it from “Today”." }),
+        next ? t({ bg: `Остава и ${next.name}.`, en: `${next.name} is next.` }) : "",
+      ].join(" "),
+    );
+    onClose();
+  };
+
+  return (
+    <Sheet title={supplier.name} onClose={onClose}>
+      <div className="grid grid-cols-2 gap-3">
+        <Labelled label={t({ bg: "За дата", en: "For date" })}>
+          <input type="date" value={due} onChange={(event) => setDue(event.target.value || addDays(now, 1))} className={field} />
+        </Labelled>
+        <Labelled label={t({ bg: "Бележка", en: "Note" })}>
+          <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} className={field} />
+        </Labelled>
+      </div>
+      <p className={preview}>{orderText(order)}</p>
+      <Problem>{problem}</Problem>
+      <button type="button" className={primary} disabled={saving || !lines.length} onClick={send}>
+        {t({ bg: "Копирай и запиши", en: "Copy and save" })}
+      </button>
+      <p className="text-sm text-muted">
+        {t({
+          bg: "Постави текста във Viber, SMS или имейл до фирмата. Приложението не я изпраща само.",
+          en: "Paste the text into Viber, SMS or email. The app does not send it by itself.",
+        })}
+      </p>
+    </Sheet>
+  );
+}
+
+export function SavedOrderSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const { t } = useText();
+  const { kitchen, notify } = useOrders();
+  const { invoice } = useDraft();
+  const order = kitchen.orders.find((item) => item.id === id);
+  if (!order) return null;
+
+  return (
+    <Sheet title={order.supplierName} onClose={onClose}>
+      <p className={preview}>{orderText(order)}</p>
+      <button
+        type="button"
+        className={primary}
+        onClick={() => {
+          if (invoice) notify(t({ bg: "Първо довърши започнатата фактура.", en: "Finish the open invoice first." }));
+          changeDraft({ tab: "invoice", ...(invoice ? {} : { invoice: draftFromOrder(order) }) });
+          onClose();
+        }}
+      >
+        <Icon name="receipt" />
+        {t({ bg: "Дойде, въведи фактурата", en: "Delivered, enter the invoice" })}
+      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          className={soft}
+          onClick={async () => {
+            if (await copyText(orderText(order))) {
+              notify(t({ bg: "Копирано.", en: "Copied." }));
+              onClose();
+            }
+          }}
+        >
+          {t({ bg: "Копирай", en: "Copy" })}
+        </button>
+        <button
+          type="button"
+          className={soft}
+          onClick={async () => {
+            if (await kitchen.updateOrder(id, { status: "received" })) onClose();
+          }}
+        >
+          {t({ bg: "Дойде без фактура", en: "No invoice" })}
+        </button>
+      </div>
+      <ConfirmButton
+        onConfirm={async () => {
+          if (await kitchen.removeOrder(id)) onClose();
+        }}
+      >
+        {t({ bg: "Изтрий заявката", en: "Delete the order" })}
+      </ConfirmButton>
+    </Sheet>
+  );
+}
+
+export function draftFromOrder(order: Order) {
+  return {
+    supplier: order.supplier,
+    number: "",
+    date: day(new Date()),
+    order: order.id,
+    lines: order.lines.map((line) => ({ ...line, got: line.qty, price: null })),
+  };
+}

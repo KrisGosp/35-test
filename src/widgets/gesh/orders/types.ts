@@ -1,0 +1,78 @@
+// What the widget saves. Every row is one item in the shared widget storage
+// (at most 10 KB each), and `kind` says which of the four shapes it has.
+export type ProductId = `p:${string}`;
+
+export type Product = {
+  name: string;
+  unit: string;
+  group: string;
+  order: number; // position in the list
+  priority?: number; // 1, 2 or 3 when several suppliers sell it; missing means not chosen
+  price?: number; // typed by hand; prices from invoices are not copied here
+  priceDate?: string;
+};
+
+// "1" is Monday, "7" is Sunday. null: closed. ["", ""]: open, hours not known.
+export type Hours = Record<string, [string, string] | null>;
+
+export type SupplierRow = {
+  kind: "supplier";
+  key: string;
+  name: string;
+  order: number;
+  hours?: Hours;
+  lead?: number; // minutes before closing when the reminder starts
+  remind?: boolean;
+  skip?: string; // the day marked as "nothing needed today"
+};
+
+// Products of one supplier, about 40 per row. Each product is its own top-level
+// field, because PATCH merges top-level fields: two people can edit two products
+// at the same time. null means the product was removed.
+export type CatalogRow = {
+  kind: "catalog";
+  supplier: string;
+  [id: ProductId]: Product | null;
+};
+
+export type OrderLine = { product: ProductId; name: string; unit: string; qty: number };
+
+export type OrderRow = {
+  kind: "order";
+  supplier: string;
+  supplierName: string;
+  due: string;
+  made: string;
+  note: string;
+  status: "sent" | "received";
+  lines: OrderLine[];
+};
+
+export type InvoiceLine = {
+  product: ProductId | "";
+  name: string;
+  unit: string;
+  qty: number | null; // on the invoice
+  got: number | null; // really delivered
+  price: number | null; // per unit, without VAT
+};
+
+export type InvoiceRow = {
+  kind: "invoice";
+  supplier: string;
+  supplierName: string;
+  number: string;
+  date: string;
+  order: string; // id of the order, or ""
+  lines: InvoiceLine[];
+};
+
+export type Row = SupplierRow | CatalogRow | OrderRow | InvoiceRow;
+
+export type Supplier = Omit<SupplierRow, "kind"> & { id: string };
+export type CatalogProduct = Product & { id: ProductId; supplier: string };
+export type Order = Omit<OrderRow, "kind"> & { id: string };
+export type Invoice = Omit<InvoiceRow, "kind"> & { id: string };
+export type PricePoint = { date: string; price: number; unit: string; invoice: string };
+
+export type Tab = "today" | "order" | "invoice" | "products";
