@@ -11,6 +11,8 @@ const PRODUCTS_PER_ROW = 40; // keeps a row under the 10 KB limit
 
 export type ProductChange = { supplier: string; id?: ProductId; product: Product | null };
 
+export const byPriority = (a: Product, b: Product) => (a.priority || 9) - (b.priority || 9);
+
 const isProductId = (key: string): key is ProductId => key.startsWith("p:");
 
 // Everything the widget reads and writes, on top of the shared storage hook.
@@ -104,8 +106,9 @@ export function useKitchen() {
       [...products.values()]
         .filter((product) => product.supplier === key)
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, "bg")),
-    // The same product can be sold by more than one supplier.
-    sameProduct: (name: string) => [...products.values()].filter((product) => normalize(product.name) === normalize(name)),
+    // The same product can be sold by more than one supplier. The first choice comes first.
+    sameProduct: (name: string) =>
+      [...products.values()].filter((product) => normalize(product.name) === normalize(name)).sort(byPriority),
     history: (id: string) => prices.get(id) ?? [],
     lastPrice: (product: CatalogProduct) => prices.get(product.id)?.filter((point) => point.unit === product.unit).at(-1),
     updateSupplier: (id: string, change: Partial<SupplierRow>) => update(id, change),

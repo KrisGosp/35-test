@@ -8,9 +8,11 @@ import {
 } from "./format";
 import { shopStatus, statusText } from "./hours";
 import { GroupTile, Icon, SupplierTile } from "./icons";
+import { PriorityLabel } from "./priority";
 import type { CatalogProduct, Order, OrderRow, ProductId } from "./types";
 import { card, ConfirmButton, copyText, field, heading, Labelled, NumberInput, primary, Problem, Sheet, soft } from "./ui";
 import { changeDraft, setQuantity, useDraft } from "./use-draft";
+import { byPriority } from "./use-kitchen";
 
 const chip = "inline-flex min-h-12 shrink-0 items-center gap-2 rounded-full py-2 pr-4 pl-2.5 font-semibold shadow-sm";
 
@@ -216,6 +218,7 @@ function ProductRow({ product }: { product: CatalogProduct }) {
             </span>
           )}
         </p>
+        <PriorityLabel product={product} />
       </div>
       <div className={`flex rounded-full p-1 ${qty ? "bg-accent-soft text-accent" : "bg-background text-muted"}`}>
         <button
@@ -287,7 +290,10 @@ function WriteOrder({ supplier, onDone }: { supplier: string; onDone: (supplier:
 
   function find(name: string) {
     const wanted = normalize(name);
-    const all = [...kitchen.products.values()].sort((a, b) => Number(b.supplier === supplier) - Number(a.supplier === supplier));
+    // The first choice of supplier wins, then the one on the screen.
+    const all = [...kitchen.products.values()].sort(
+      (a, b) => byPriority(a, b) || Number(b.supplier === supplier) - Number(a.supplier === supplier),
+    );
     const similar = all.filter((product) => normalize(product.name).startsWith(wanted));
     return all.find((product) => normalize(product.name) === wanted) ?? (new Set(similar.map((product) => normalize(product.name))).size === 1 ? similar[0] : undefined);
   }

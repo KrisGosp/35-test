@@ -6,6 +6,7 @@ import { useOrders } from "./context";
 import { day, normalize, percent, unitName, unitPrice } from "./format";
 import { GroupTile, Icon } from "./icons";
 import { invoicesCsv } from "./invoice-math";
+import { CHOICES } from "./priority";
 import { card, field, listRow, soft } from "./ui";
 
 export function ProductsScreen() {
@@ -80,12 +81,17 @@ export function ProductsScreen() {
           const price = history.at(-1);
           const before = history.at(-2);
           const change = price && before ? price.price / before.price - 1 : 0;
+          const copies = product.priority ? kitchen.sameProduct(product.name) : [];
+          const choice = copies.length > 1 ? CHOICES[copies.findIndex((copy) => copy.id === product.id)] : undefined;
           return (
             <button key={product.id} type="button" onClick={() => openSheet({ type: "product", id: product.id })} className={listRow}>
               <GroupTile group={product.group} />
               <span className="min-w-0 flex-1">
                 <b className="block break-words">{product.name}</b>
-                <span className="text-sm text-muted">{kitchen.supplier(product.supplier)?.name}</span>
+                <span className="text-sm text-muted">
+                  {kitchen.supplier(product.supplier)?.name}
+                  {choice && `, ${t(choice).toLowerCase()}`}
+                </span>
               </span>
               <span className="text-right text-sm text-muted">
                 {price ? (

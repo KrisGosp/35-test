@@ -7,6 +7,7 @@ export type Product = {
   unit: string;
   group: string;
   order: number; // position in the list
+  priority?: number; // 1, 2 or 3 when several suppliers sell it; missing means not chosen
   price?: number; // typed by hand; prices from invoices are not copied here
   priceDate?: string;
 };

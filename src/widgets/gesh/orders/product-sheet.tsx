@@ -5,6 +5,7 @@ import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import { day, inputNumber, newProductId, normalize, parseNumber, shortDate, unitName, unitPrice, UNITS } from "./format";
 import { SupplierTile } from "./icons";
+import { closeGaps, PriorityPicker, type Priorities } from "./priority";
 import type { ProductId } from "./types";
 import { Bar, ConfirmButton, field, heading, Labelled, primary, Problem, Sheet, soft } from "./ui";
 import { changeDraft, setQuantity, useDraft } from "./use-draft";
@@ -36,9 +37,18 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
   const [chosen, setChosen] = useState<string[]>(() =>
     product ? copies.map((copy) => copy.supplier) : [kitchen.supplier(draft.supplier)?.key ?? kitchen.suppliers[0]?.key].filter((key) => key !== undefined),
   );
+  const [priorities, setPriorities] = useState<Priorities>(() =>
+    closeGaps(Object.fromEntries(copies.flatMap((copy) => (copy.priority ? [[copy.supplier, copy.priority]] : [])))),
+  );
   const [newSupplier, setNewSupplier] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
+
+  function toggleSupplier(key: string) {
+    if (!chosen.includes(key)) return setChosen([...chosen, key]);
+    setChosen(chosen.filter((item) => item !== key));
+    setPriorities(closeGaps(Object.fromEntries(Object.entries(priorities).filter(([item]) => item !== key))));
+  }
 
   async function addSupplier() {
     const wanted = newSupplier.trim();
@@ -66,6 +76,7 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
     const typed = parseNumber(price);
     const priced = typed ? { price: typed, priceDate: day(now) } : {};
     const base = { name: title, unit, group: finalGroup, order };
+    const ranked = (supplier: string) => (chosen.length > 1 && priorities[supplier] ? { priority: priorities[supplier] } : {});
 
     const removed = copies.filter((copy) => !chosen.includes(copy.supplier));
     const added = chosen.filter((key) => !copies.some((copy) => copy.supplier === key)).map((supplier) => ({ supplier, id: newProductId() }));
@@ -77,10 +88,10 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
           const kept = oldPrice && priceDate ? { price: oldPrice, priceDate } : {};
           // The unit and the price belong to the product that was opened, not to its copies elsewhere.
           const own = copy.id === id ? { ...(unit === copy.unit ? kept : {}), ...priced } : { ...kept, unit: copy.unit };
-          return { supplier: copy.supplier, id: copy.id, product: { ...base, ...own } };
+          return { supplier: copy.supplier, id: copy.id, product: { ...base, ...ranked(copy.supplier), ...own } };
         }),
       ...removed.map((copy) => ({ supplier: copy.supplier, id: copy.id, product: null })),
-      ...added.map(({ supplier, id: newId }) => ({ supplier, id: newId, product: { ...base, ...priced } })),
+      ...added.map(({ supplier, id: newId }) => ({ supplier, id: newId, product: { ...base, ...ranked(supplier), ...priced } })),
     ];
 
     setSaving(true);
@@ -149,7 +160,7 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
                 key={item.key}
                 type="button"
                 aria-pressed={on}
-                onClick={() => setChosen(on ? chosen.filter((key) => key !== item.key) : [...chosen, item.key])}
+                onClick={() => toggleSupplier(item.key)}
                 className={`inline-flex min-h-11 items-center gap-2 rounded-full py-1.5 pr-4 pl-2 font-semibold ${on ? "bg-accent text-on-accent" : "bg-background"}`}
               >
                 <SupplierTile name={item.name} small />
@@ -172,6 +183,13 @@ export function ProductSheet({ id, name: startName = "", unit: startUnit, qty, o
           </button>
         </div>
       </fieldset>
+      {chosen.length > 1 && (
+        <PriorityPicker
+          suppliers={kitchen.suppliers.filter((item) => chosen.includes(item.key))}
+          priorities={priorities}
+          onChange={setPriorities}
+        />
+      )}
 
       <Labelled
         label={

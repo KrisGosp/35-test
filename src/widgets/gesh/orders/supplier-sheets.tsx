@@ -111,7 +111,19 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
     const changes: ProductChange[] = moves.flatMap(({ product, existing, newId }) => [
       ...(existing
         ? []
-        : [{ supplier: target, id: newId, product: { name: product.name, unit: product.unit, group: product.group, order: product.order } }]),
+        : [
+            {
+              supplier: target,
+              id: newId,
+              product: {
+                name: product.name,
+                unit: product.unit,
+                group: product.group,
+                order: product.order,
+                ...(product.priority ? { priority: product.priority } : {}),
+              },
+            },
+          ]),
       { supplier: product.supplier, id: product.id, product: null },
     ]);
     if (!(await kitchen.saveProducts(changes))) return;
