@@ -5,6 +5,7 @@ import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import { normalize, productCount } from "./format";
 import { DEFAULT_LEAD, parseClock, shopStatus, statusText, WEEKDAYS } from "./hours";
+import { HolidayForm } from "./holidays";
 import { SupplierTile } from "./icons";
 import type { Hours } from "./types";
 import { ConfirmButton, field, heading, Labelled, listRow, primary, Problem, Sheet, soft } from "./ui";
@@ -54,6 +55,7 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
     }),
   );
   const [lead, setLead] = useState(supplier?.remind === false ? 0 : (supplier?.lead ?? DEFAULT_LEAD));
+  const [holidays, setHolidays] = useState(supplier?.holidays ?? {});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
 
@@ -89,7 +91,7 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
       hours[String(index + 1)] = open ? [start ?? "", end ?? ""] : null;
     }
 
-    const change = { name: title, hours, lead: lead || DEFAULT_LEAD, remind: lead > 0 };
+    const change = { name: title, hours, holidays, lead: lead || DEFAULT_LEAD, remind: lead > 0 };
     setSaving(true);
     const saved = supplier ? await kitchen.updateSupplier(supplier.id, change) : await kitchen.addSupplier(change);
     setSaving(false);
@@ -156,6 +158,8 @@ export function SupplierSheet({ id, onClose }: { id?: string; onClose: () => voi
           {t({ bg: "Всички отметнати дни като първия", en: "All ticked days like the first one" })}
         </button>
       </section>
+
+      <HolidayForm holidays={holidays} onChange={setHolidays} />
 
       <Labelled label={t({ bg: "Напомни ми да проверя за заявка", en: "Remind me to check for an order" })}>
         <select value={lead} onChange={(event) => setLead(Number(event.target.value))} className={field}>

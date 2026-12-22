@@ -4,9 +4,9 @@ import { useState, type KeyboardEvent } from "react";
 import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import {
-  addDays, countText, day, money, normalize, parseEntry, productCount, quantity, round, shortDate, unitName, unitPrice,
+  countText, day, money, normalize, parseEntry, productCount, quantity, round, shortDate, unitName, unitPrice,
 } from "./format";
-import { shopStatus, statusText } from "./hours";
+import { shopStatus, statusText, deliveryProblem, nextDelivery } from "./hours";
 import { GroupFilter, GroupHeading, groupProducts, type Family } from "./groups";
 import { Icon, SupplierTile } from "./icons";
 import { SupplierLabels } from "./priority";
@@ -423,14 +423,14 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
   const { t } = useText();
   const { kitchen, now, notify } = useOrders();
   const carts = useCarts();
-  const [due, setDue] = useState(() => addDays(now, 1));
+  const [dates, setDates] = useState<Record<string, string>>({}); // by supplier, when changed by hand
   const { messages } = useDraft();
   const [done, setDone] = useState<{ key: string; name: string; text: string }[]>([]);
   const [saving, setSaving] = useState("");
   const [problem, setProblem] = useState("");
 
-  const order = ({ lines }: Cart) => ({
-    due,
+  const order = ({ supplier, lines }: Cart) => ({
+    due: dates[supplier.key] || nextDelivery(supplier, now),
     note: "",
     lines: lines.map(({ product, qty }) => ({ product: product.id, name: product.name, unit: product.unit, qty })),
   });
@@ -463,17 +463,12 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t({ bg: "Количка", en: "Cart" })} onClose={onClose}>
       {carts.length > 0 ? (
-        <>
-          <p className="text-muted">
-            {t({
-              bg: "Можеш да пишеш направо в съобщението. Копирай го и го постави в групата на фирмата. Заявката се записва сама.",
-              en: "You can type in the message. Copy it and paste it in the supplier's group. The order is saved too.",
-            })}
-          </p>
-          <Labelled label={t({ bg: "Доставка на (не се пише в съобщението)", en: "Delivery date (not in the message)" })}>
-            <input type="date" value={due} onChange={(event) => setDue(event.target.value || addDays(now, 1))} className={field} />
-          </Labelled>
-        </>
+        <p className="text-muted">
+          {t({
+            bg: "Можеш да пишеш направо в съобщението. Копирай го и го постави в групата на фирмата. Заявката се записва сама.",
+            en: "You can type in the message. Copy it and paste it in the supplier's group. The order is saved too.",
+          })}
+        </p>
       ) : (
         <p className="font-semibold">{t({ bg: "Всички заявки са копирани и записани.", en: "All orders are copied and saved." })}</p>
       )}
@@ -482,6 +477,8 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
       {carts.map((cart) => {
         const { key, name } = cart.supplier;
         const { base, text, outdated } = message(cart);
+        const { due } = order(cart);
+        const late = deliveryProblem(cart.supplier, due, now);
         return (
           <section key={key} aria-label={name} className="grid gap-3 border-t border-line pt-4">
             <div className="flex items-center gap-3">
@@ -498,6 +495,16 @@ export function CartSheet({ onClose }: { onClose: () => void }) {
                 {t({ bg: "Промени", en: "Edit" })}
               </button>
             </div>
+            <Labelled label={t({ bg: "Доставка на (не се пише в съобщението)", en: "Delivery date (not in the message)" })}>
+              <input
+                type="date"
+                value={due}
+                aria-label={`${t({ bg: "Доставка", en: "Delivery" })}: ${name}`}
+                onChange={(event) => setDates({ ...dates, [key]: event.target.value })}
+                className={field}
+              />
+            </Labelled>
+            {late && <p className="font-semibold text-danger">{t(late)}</p>}
             <textarea
               value={text}
               onChange={(event) => {

@@ -4,6 +4,7 @@ import { useText } from "@/lib/i18n";
 import { useOrders } from "./context";
 import { addDays, day, money, normalize, percent, productCount, quantity, shortDate, unitName, unitPrice, wholeMoney } from "./format";
 import { byTimeLeft, duration, hasHours, shopStatus } from "./hours";
+import { HolidayList } from "./holidays";
 import { Icon, SupplierTile, Tile } from "./icons";
 import { invoiceMissing, invoiceTotal, lineIncrease, previousPrice } from "./invoice-math";
 import type { Invoice } from "./types";
@@ -59,6 +60,7 @@ export function TodayScreen() {
         </section>
       )}
       <WorkingToday />
+      <HolidayList />
       <Report />
     </div>
   );
@@ -200,7 +202,7 @@ function WorkingToday() {
             <span className="min-w-0 flex-1">
               <b className="block break-words">{supplier.name}</b>
               <span className={`text-sm ${status.due ? "font-bold text-danger" : "text-muted"}`}>
-                {status.due ? t({ bg: "провери за заявка", en: "check for an order" }) : t({ bg: "няма заявка днес", en: "no order today" })}
+                {status.last ? t({ bg: "последна заявка преди почивката", en: "last order before the break" }) : status.due ? t({ bg: "провери за заявка", en: "check for an order" }) : t({ bg: "няма заявка днес", en: "no order today" })}
               </span>
             </span>
             <span className="text-right text-sm text-muted">

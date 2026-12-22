@@ -17,7 +17,7 @@ import type { Tab } from "./types";
 import { Problem } from "./ui";
 import { changeDraft, useDraft } from "./use-draft";
 import { useKitchen } from "./use-kitchen";
-import { day } from "./format";
+import { day, shortDate } from "./format";
 
 const TABS: { tab: Tab; icon: IconName; name: Text }[] = [
   { tab: "today", icon: "today", name: { bg: "Днес", en: "Today" } },
@@ -120,12 +120,14 @@ function Reminder({ kitchen, now }: { kitchen: ReturnType<typeof useKitchen>; no
   const due = kitchen.suppliers
     .map((supplier) => ({ supplier, status: shopStatus(supplier, kitchen.orders, now) }))
     .filter(({ status }) => status.due)
-    .sort(byTimeLeft);
+    .sort((a, b) => Number(Boolean(b.status.last)) - Number(Boolean(a.status.last)) || byTimeLeft(a, b));
   const first = due[0];
   if (!first) return null;
 
   const { supplier, status } = first;
-  const left = duration(status.left);
+  const { last } = status;
+  const until = last?.until ? { bg: `, до ${last.until}`, en: `, until ${last.until}` } : { bg: "", en: "" };
+  const left = duration(status.to ? status.left : 0);
   const others = due.slice(1).map((item) => item.supplier.name).join(", ");
   return (
     <div role="alert" className="grid gap-3 rounded-3xl bg-danger/10 p-4">
@@ -134,7 +136,10 @@ function Reminder({ kitchen, now }: { kitchen: ReturnType<typeof useKitchen>; no
           <Icon name="bell" />
         </span>
         <p className="font-semibold">
-          {t({
+          {last ? t({
+            bg: `Днес е последната заявка към ${supplier.name} преди почивката${until.bg}. Доставят на ${shortDate(last.delivery)}, после чак на ${shortDate(last.next)}`,
+            en: `Today is the last order to ${supplier.name} before the break${until.en}. They deliver on ${shortDate(last.delivery)}, then on ${shortDate(last.next)}`,
+          }) : t({
             bg: `${supplier.name} затваря в ${status.to}, след ${left.bg}. Днес няма заявка.`,
             en: `${supplier.name} closes at ${status.to}, in ${left.en}. No order today.`,
           })}
